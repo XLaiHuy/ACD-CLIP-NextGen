@@ -1,0 +1,326 @@
+{
+  "data_root": "D:\\Documents\\OU-TongHop-Project\\ACD-CLIP++\\data",
+  "hub_dir": "D:\\Documents\\OU-TongHop-Project\\ACD-CLIP++\\ACD-CLIP-Plus\\dataset\\hub",
+  "manifests": {
+    "VisA": {
+      "count": 2162,
+      "present_images": 2162,
+      "normal": 962,
+      "anomalous": 1200,
+      "num_classes": 12,
+      "classes": [
+        "candle",
+        "capsules",
+        "cashew",
+        "chewinggum",
+        "fryum",
+        "macaroni1",
+        "macaroni2",
+        "pcb1",
+        "pcb2",
+        "pcb3",
+        "pcb4",
+        "pipe_fryum"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.00998831231598449,
+      "min_pos_mask_area": 2.0003840737421584e-05,
+      "non_255_positive_masks": 1200,
+      "manifest_sha256": "4fa98191cc54207dc18d62178f4bd7c911738c67ef5df51322969e23ec215a10"
+    },
+    "MVTec": {
+      "count": 1725,
+      "present_images": 1725,
+      "normal": 467,
+      "anomalous": 1258,
+      "num_classes": 15,
+      "classes": [
+        "bottle",
+        "cable",
+        "capsule",
+        "carpet",
+        "grid",
+        "hazelnut",
+        "leather",
+        "metal_nut",
+        "pill",
+        "screw",
+        "tile",
+        "toothbrush",
+        "transistor",
+        "wood",
+        "zipper"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 1725,
+      "mean_pos_mask_area": 0.038017471415154824,
+      "min_pos_mask_area": 0.03801747141515481,
+      "non_255_positive_masks": 0,
+      "manifest_sha256": "498219f11a5a45539f704f2d1cb1d0d639715e8f406dc3607abdc3345589d477"
+    },
+    "MVTec_all_supervised": {
+      "count": 5354,
+      "present_images": 1725,
+      "normal": 4096,
+      "anomalous": 1258,
+      "num_classes": 15,
+      "classes": [
+        "bottle",
+        "cable",
+        "capsule",
+        "carpet",
+        "grid",
+        "hazelnut",
+        "leather",
+        "metal_nut",
+        "pill",
+        "screw",
+        "tile",
+        "toothbrush",
+        "transistor",
+        "wood",
+        "zipper"
+      ],
+      "missing_images": 3629,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": null,
+      "mean_pos_mask_area": 0.038017471415154824,
+      "min_pos_mask_area": 0.03801747141515481,
+      "non_255_positive_masks": 0,
+      "manifest_sha256": "62fe112f2c8387eed228e66dbaae13e749e7a8ee8ef87f52dde4c377f2b68f7c"
+    },
+    "Brain": {
+      "count": 3715,
+      "present_images": 3715,
+      "normal": 640,
+      "anomalous": 3075,
+      "num_classes": 1,
+      "classes": [
+        "Brain"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.03800285117434508,
+      "min_pos_mask_area": 1.736111111111111e-05,
+      "non_255_positive_masks": 2485,
+      "manifest_sha256": "01c4c65a40858a847923d2b2a397031512692bdff48408771f04b38e59b01277"
+    },
+    "Liver": {
+      "count": 1493,
+      "present_images": 1493,
+      "normal": 833,
+      "anomalous": 660,
+      "num_classes": 1,
+      "classes": [
+        "Liver"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.008774497292258522,
+      "min_pos_mask_area": 3.814697265625e-06,
+      "non_255_positive_masks": 0,
+      "manifest_sha256": "1b82d2da93cff19c44bd1213a8f22f04681e582e42e266039b977be35e25f7b1"
+    },
+    "Retina": {
+      "count": 1805,
+      "present_images": 1805,
+      "normal": 1041,
+      "anomalous": 764,
+      "num_classes": 1,
+      "classes": [
+        "Retina"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.11944801270649695,
+      "min_pos_mask_area": 0.014356613159179688,
+      "non_255_positive_masks": 356,
+      "manifest_sha256": "8f9c4815564876740195dbfc690258b7eb89e1928d9720b78ef4c3455bdd9cd8"
+    },
+    "Colon_clinicDB": {
+      "count": 612,
+      "present_images": 612,
+      "normal": 0,
+      "anomalous": 612,
+      "num_classes": 1,
+      "classes": [
+        "Colon_clinicDB"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.09300126662354757,
+      "min_pos_mask_area": 0.003372757523148148,
+      "non_255_positive_masks": 138,
+      "manifest_sha256": "99cd44966e301784b422c1c66fa61f6548d34b39079d63b8b45646bab07a02e7"
+    },
+    "Colon_colonDB": {
+      "count": 380,
+      "present_images": 380,
+      "normal": 0,
+      "anomalous": 380,
+      "num_classes": 1,
+      "classes": [
+        "Colon_colonDB"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.07448940033009352,
+      "min_pos_mask_area": 0.0029825783972125437,
+      "non_255_positive_masks": 0,
+      "manifest_sha256": "5c0ad89303e69465fd05918b0a700de78fe9e90023b7c7164981d0517393ace4"
+    },
+    "Colon_Kvasir": {
+      "count": 1000,
+      "present_images": 1000,
+      "normal": 0,
+      "anomalous": 1000,
+      "num_classes": 1,
+      "classes": [
+        "Colon_Kvasir"
+      ],
+      "missing_images": 0,
+      "missing_masks": 0,
+      "zero_std_placeholder_images": 0,
+      "mean_pos_mask_area": 0.15781831072742794,
+      "min_pos_mask_area": 0.005679524743447889,
+      "non_255_positive_masks": 1000,
+      "manifest_sha256": "e64d792cb653bedb203f46b981a1072b5f07b57fe79e9f6abc23af6ce8f01e4a"
+    }
+  },
+  "cross_split_dedup_checks": {
+    "VisA__vs__MVTec": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 1725,
+      "ref_count": 2162
+    },
+    "VisA__vs__Brain": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.893069281398382,
+      "mean_top1_pixel_corr": 0.7896003380715333,
+      "query_count": 3715,
+      "ref_count": 2162
+    },
+    "VisA__vs__Liver": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.8430667440218236,
+      "mean_top1_pixel_corr": 0.5178608684583486,
+      "query_count": 1493,
+      "ref_count": 2162
+    },
+    "VisA__vs__Retina": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.6126743679811789,
+      "mean_top1_pixel_corr": 0.4917437646115756,
+      "query_count": 1805,
+      "ref_count": 2162
+    },
+    "VisA__vs__Colon_clinicDB": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.7728040110496786,
+      "mean_top1_pixel_corr": 0.516686810092873,
+      "query_count": 612,
+      "ref_count": 2162
+    },
+    "VisA__vs__Colon_colonDB": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.691508016470163,
+      "mean_top1_pixel_corr": 0.49404471162585184,
+      "query_count": 380,
+      "ref_count": 2162
+    },
+    "VisA__vs__Colon_Kvasir": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.7357488752003627,
+      "mean_top1_pixel_corr": 0.4242884071609716,
+      "query_count": 1000,
+      "ref_count": 2162
+    },
+    "MVTec__vs__Brain": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 3715,
+      "ref_count": 1725
+    },
+    "MVTec__vs__Liver": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 1493,
+      "ref_count": 1725
+    },
+    "MVTec__vs__Retina": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 1805,
+      "ref_count": 1725
+    },
+    "MVTec__vs__Colon_clinicDB": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 612,
+      "ref_count": 1725
+    },
+    "MVTec__vs__Colon_colonDB": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 380,
+      "ref_count": 1725
+    },
+    "MVTec__vs__Colon_Kvasir": {
+      "exact_sha256_matches": 0,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 1000,
+      "ref_count": 1725
+    },
+    "MVTec_all_supervised__vs__MVTec": {
+      "exact_sha256_matches": 1725,
+      "near_duplicates_r_ge_095": 0,
+      "max_pixel_corr": 0.0,
+      "mean_top1_pixel_corr": 0.0,
+      "query_count": 1725,
+      "ref_count": 1725
+    }
+  },
+  "extra_industrial_status": {
+    "BTAD": {
+      "dir_exists": false,
+      "manifest_rows": 0
+    },
+    "MPDD": {
+      "dir_exists": false,
+      "manifest_rows": 0
+    },
+    "RSDD": {
+      "dir_exists": false,
+      "manifest_rows": 0
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./data/MedAD/**)",
+      "Read(./data/Colon/**)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python .claude/hooks/check_code.py"
+          }
+        ]
+      }
+    ]
+  }
+}

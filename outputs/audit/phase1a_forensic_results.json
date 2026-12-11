@@ -1,0 +1,312 @@
+{
+  "blur_peak_retention_theory": {
+    "synthetic_lesion_patches": 13,
+    "synthetic_area_fraction": 0.009495982900261879,
+    "blur_9x9_sigma15_peak_retention": 0.5977166891098022,
+    "blur_7x7_sigma12_peak_retention": 0.7579976320266724,
+    "blur_3x3_sigma06_peak_retention": 0.9999998807907104,
+    "dual_3x3_7x7_peak_retention": 0.8789987564086914
+  },
+  "published_n_groups_registry": {
+    "ACD-CLIP (N=2)": {
+      "med6_mean_auc": 92.31666666666666,
+      "med6_mean_ap": 46.78333333333334,
+      "retina_ap": 66.2,
+      "brain_ap": 55.6,
+      "liver_ap": 8.8
+    },
+    "ACD-CLIP (N=3)": {
+      "med6_mean_auc": 91.55000000000001,
+      "med6_mean_ap": 43.03333333333333,
+      "retina_ap": 50.9,
+      "brain_ap": 53.0,
+      "liver_ap": 7.5
+    },
+    "ACD-CLIP (N=4)": {
+      "med6_mean_auc": 91.03333333333332,
+      "med6_mean_ap": 44.800000000000004,
+      "retina_ap": 48.2,
+      "brain_ap": 61.0,
+      "liver_ap": 6.8
+    },
+    "ACD-CLIP (N=6)": {
+      "med6_mean_auc": 88.78333333333335,
+      "med6_mean_ap": 41.0,
+      "retina_ap": 48.7,
+      "brain_ap": 56.1,
+      "liver_ap": 6.2
+    }
+  },
+  "checkpoint_comparisons": {
+    "ACDCLIP_Local_E09_VisA": {
+      "Liver": {
+        "n_images": 12,
+        "pixel_auroc": 98.67572462349825,
+        "pixel_ap": 2.086063645664938,
+        "image_auroc": 72.22222222222223,
+        "image_ap": 68.25757575757576,
+        "elapsed_sec": 202.9169294999956
+      },
+      "Retina": {
+        "n_images": 12,
+        "pixel_auroc": 96.20092484780388,
+        "pixel_ap": 70.52452952543177,
+        "image_auroc": 94.44444444444446,
+        "image_ap": 95.83333333333333,
+        "elapsed_sec": 175.72435419999965
+      },
+      "Brain": {
+        "n_images": 12,
+        "pixel_auroc": 98.04752870633004,
+        "pixel_ap": 64.26235632656405,
+        "image_auroc": 83.33333333333334,
+        "image_ap": 73.45238095238095,
+        "elapsed_sec": 136.87643899999966
+      },
+      "Colon_colonDB": {
+        "n_images": 8,
+        "pixel_auroc": 78.01164519000385,
+        "pixel_ap": 23.052688745179196,
+        "image_auroc": null,
+        "image_ap": null,
+        "elapsed_sec": 85.42033850000007
+      }
+    },
+    "ACDCLIP_Plus_A15_VisA": {
+      "Liver": {
+        "n_images": 12,
+        "pixel_auroc": 99.43847559234965,
+        "pixel_ap": 5.461153620638248,
+        "image_auroc": 58.333333333333336,
+        "image_ap": 64.03138528138528,
+        "elapsed_sec": 146.08759689999715
+      },
+      "Retina": {
+        "n_images": 12,
+        "pixel_auroc": 95.2082872888031,
+        "pixel_ap": 61.89141565192692,
+        "image_auroc": 97.22222222222223,
+        "image_ap": 97.6190476190476,
+        "elapsed_sec": 133.3395027000006
+      },
+      "Brain": {
+        "n_images": 12,
+        "pixel_auroc": 95.93391264751901,
+        "pixel_ap": 56.805657680731755,
+        "image_auroc": 86.11111111111111,
+        "image_ap": 88.33333333333333,
+        "elapsed_sec": 118.4615438999972
+      },
+      "Colon_colonDB": {
+        "n_images": 8,
+        "pixel_auroc": 75.65610405623757,
+        "pixel_ap": 28.619529668340355,
+        "image_auroc": null,
+        "image_ap": null,
+        "elapsed_sec": 80.19496010000148
+      }
+    },
+    "ACDCLIP_Plus_E7_VisA": {
+      "Liver": {
+        "n_images": 12,
+        "pixel_auroc": 99.1976320240215,
+        "pixel_ap": 4.76934666097355,
+        "image_auroc": 77.77777777777779,
+        "image_ap": 70.27777777777779,
+        "elapsed_sec": 155.310398600006
+      },
+      "Retina": {
+        "n_images": 12,
+        "pixel_auroc": 93.76106022774567,
+        "pixel_ap": 55.99319069398053,
+        "image_auroc": 97.22222222222223,
+        "image_ap": 97.6190476190476,
+        "elapsed_sec": 111.85381570000027
+      },
+      "Brain": {
+        "n_images": 12,
+        "pixel_auroc": 92.70266628457428,
+        "pixel_ap": 58.007892163580756,
+        "image_auroc": 77.77777777777779,
+        "image_ap": 70.27777777777779,
+        "elapsed_sec": 127.40042439999525
+      },
+      "Colon_colonDB": {
+        "n_images": 8,
+        "pixel_auroc": 70.84985314977473,
+        "pixel_ap": 23.877059552525008,
+        "image_auroc": null,
+        "image_ap": null,
+        "elapsed_sec": 111.77426170000399
+      }
+    },
+    "ACDCLIP_Plus_E1_MVTec": {
+      "Liver": {
+        "n_images": 12,
+        "pixel_auroc": 99.28568628088266,
+        "pixel_ap": 35.126863061223524,
+        "image_auroc": 91.66666666666667,
+        "image_ap": 91.50793650793649,
+        "elapsed_sec": 162.97171430000162
+      },
+      "Retina": {
+        "n_images": 12,
+        "pixel_auroc": 89.99948659684634,
+        "pixel_ap": 54.14291287102437,
+        "image_auroc": 80.55555555555556,
+        "image_ap": 81.34920634920634,
+        "elapsed_sec": 155.0860515999957
+      },
+      "Brain": {
+        "n_images": 12,
+        "pixel_auroc": 97.46306438094209,
+        "pixel_ap": 51.88926731076005,
+        "image_auroc": 80.55555555555556,
+        "image_ap": 78.01587301587301,
+        "elapsed_sec": 157.11615080000047
+      },
+      "Colon_colonDB": {
+        "n_images": 8,
+        "pixel_auroc": 76.66726541228103,
+        "pixel_ap": 19.075440867503517,
+        "image_auroc": null,
+        "image_ap": null,
+        "elapsed_sec": 105.81640299999708
+      }
+    }
+  },
+  "blur_and_threshold_controls": {
+    "ACDCLIP_Local_E09_VisA__Liver": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 98.67572462349825,
+        "pixel_ap": 2.086063645664938
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 99.57845720595483,
+        "pixel_ap": 6.95159225650574
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 99.41264559367808,
+        "pixel_ap": 4.766318722328623
+      },
+      "no_blur": {
+        "pixel_auroc": 99.62262101467225,
+        "pixel_ap": 11.0330129117618
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 78.78978848457336,
+        "pixel_ap": 1.3365034013986588
+      }
+    },
+    "ACDCLIP_Local_E09_VisA__Retina": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 96.20092484780388,
+        "pixel_ap": 70.52452952543177
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 94.77652446234646,
+        "pixel_ap": 64.12618335566093
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 95.48507786727178,
+        "pixel_ap": 67.02739909545876
+      },
+      "no_blur": {
+        "pixel_auroc": 93.3015409119555,
+        "pixel_ap": 58.20646426599654
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 52.31384634971619,
+        "pixel_ap": 12.967288494110107
+      }
+    },
+    "ACDCLIP_Local_E09_VisA__Colon_colonDB": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 78.01164519000385,
+        "pixel_ap": 23.052688745179196
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 76.49450186095291,
+        "pixel_ap": 22.752110952944452
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 77.50180362084687,
+        "pixel_ap": 23.044829178069456
+      },
+      "no_blur": {
+        "pixel_auroc": 73.92566160708539,
+        "pixel_ap": 21.84894547948041
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 53.06503772735596,
+        "pixel_ap": 10.32084971666336
+      }
+    },
+    "ACDCLIP_Plus_A15_VisA__Liver": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 99.43847559234965,
+        "pixel_ap": 5.461153620638248
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 99.82131945769898,
+        "pixel_ap": 22.96315464829972
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 99.75646203135292,
+        "pixel_ap": 14.414633264816
+      },
+      "no_blur": {
+        "pixel_auroc": 99.8158811663236,
+        "pixel_ap": 25.35840206756137
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 98.65661263465881,
+        "pixel_ap": 5.41369691491127
+      }
+    },
+    "ACDCLIP_Plus_A15_VisA__Retina": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 95.2082872888031,
+        "pixel_ap": 61.89141565192692
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 94.34033431446105,
+        "pixel_ap": 57.32770434151687
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 94.7660747377027,
+        "pixel_ap": 59.3084769744735
+      },
+      "no_blur": {
+        "pixel_auroc": 93.22609428573173,
+        "pixel_ap": 53.33738053309948
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 50.700247287750244,
+        "pixel_ap": 10.041113942861557
+      }
+    },
+    "ACDCLIP_Plus_A15_VisA__Colon_colonDB": {
+      "blur_9x9_s15": {
+        "pixel_auroc": 75.65610405623757,
+        "pixel_ap": 28.619529668340355
+      },
+      "blur_3x3_s06": {
+        "pixel_auroc": 73.55818638543809,
+        "pixel_ap": 26.971541380304163
+      },
+      "dual_3x3_7x7": {
+        "pixel_auroc": 74.44103897749328,
+        "pixel_ap": 27.65832322874971
+      },
+      "no_blur": {
+        "pixel_auroc": 72.22516121199723,
+        "pixel_ap": 25.63862781986662
+      },
+      "binned_thresholds_1000_on_9x9": {
+        "pixel_auroc": 58.65384340286255,
+        "pixel_ap": 17.0884370803833
+      }
+    }
+  }
+}

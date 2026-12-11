@@ -1,0 +1,14 @@
+{
+    "v1_sha256": "f344e8e056510b2a29f1e70134fa6fa3081c884688b9d841a9ffcfcb4df50ca6",
+    "v2_sha256": "10768c89aac83e8046811e160a2459c902a54e7427ddf20f2b8f239ba5fc57ac",
+    "sha256": "c53e71248c5d56537bcd9b2cdea5de06a58f0b76347b11282c058eea2730866d",
+    "locked_at": "2026-12-07T16:05:12.010033+00:00",
+    "frozen_plan": "frozen_plan.md",
+    "amendment_note": "v7-VPR pre-confirmatory upgrade: RepConvLoRAV7 r=24 groups=1, DualCLIPAnchoredWideHeadsV7 (StageLN + 1.0*W_0 + r_lin=32 + r_nl=64), Regularized StageTextAlignerV7 (t0_raw anchor, lr=5e-5), CompactAttentionGatewayV7 (128,64,64), Sink-V7 + SALAD Soft-Routed Dustbin, Late-Tier (16,20) (0.55,0.35) Spherical K-Means + 75% Normal-Bank VLAD, CalibratedDualKernelDecoderV7 (blur_in_train=True, g_conf SNR), SafeProtoCoPSV7 dual gate, Dual-Scale GAP+Centered-GeM, PosOnlyDice + 518x518 HPA-DSR-V7, 0.25-BG TTA distill, Physics Source Augs (1,946,908 params).",
+    "v3_sha256": "00c190287a6346e4b21d73a8787210a253793f61844a0e8e318aeb76ee21fb98",
+    "v4_sha256": "eae7f1ea6a1770dace3bdfd8f1d0019bab5e7706c88287c4b0658866740f6f36",
+    "v4_1_sha256": "1ee670d7bd9df469c10bc465dc95fa74fed0f6ab5c319fac2c9132304fbdce51",
+    "v5_sha256": "eb3c0522bb28e6a0a820dea352de53229fb9dde38f19fe938db6bbe9fe5d5309",
+    "v6_sha256": "80509c5427e72ef39edeee6cdff373f0089307a26f6b2179a012d05f4b796c7b",
+    "v7_sha256": "c53e71248c5d56537bcd9b2cdea5de06a58f0b76347b11282c058eea2730866d"
+}

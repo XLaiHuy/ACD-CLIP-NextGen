@@ -1,0 +1,30 @@
+# Python caches & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+
+# Large model weights, archives, datasets & binary predictions
+*.pth
+*.pt
+*.npz
+*.npy
+*.tar
+*.tar.gz
+*.tgz
+*.tar.xz
+*.xz
+*.zip
+*.7z
+data/
+
+# Logs, temporary spools & OS metadata
+*.log
+*spool*/
+.DS_Store
+Thumbs.db

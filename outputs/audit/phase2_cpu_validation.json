@@ -1,0 +1,142 @@
+{
+  "trainable_params": {
+    "acd_clip_plus_a15": 14102031,
+    "sparse_sub_protocops": {
+      "dw_rep_conv_lora": 103152,
+      "clip_anchored_heads": 344064,
+      "task_layer_norms": 9216,
+      "compact_qk_and_dcs": 509964,
+      "lite_protocops": 49264,
+      "scale_decoder_gate": 2,
+      "total_trainable": 1015662
+    },
+    "reduction_factor": 13.884570851326524
+  },
+  "gflops": {
+    "a15_single_b1": 1048.691812968,
+    "a15_4view_tta_b1": 4194.767251872,
+    "nextgen_folded_b1": 663.238028336,
+    "a15_single_b4": 4194.767251872,
+    "nextgen_folded_b4": 2652.952113344,
+    "gflops_speedup_vs_single": 1.5811696075375328,
+    "gflops_speedup_vs_4tta": 6.324678430150131
+  },
+  "cpu_throughput_b4": {
+    "a15_single": {
+      "batch_size": 4,
+      "iters": 2,
+      "total_sec": 105.30829430000449,
+      "ms_per_img": 13163.536787500561,
+      "fps": 0.07596742548321438,
+      "peak_py_alloc_mb": 0.024021148681640625
+    },
+    "nextgen_folded": {
+      "batch_size": 4,
+      "iters": 2,
+      "total_sec": 78.456525900001,
+      "ms_per_img": 9807.065737500125,
+      "fps": 0.10196729855457312,
+      "peak_py_alloc_mb": 0.008619308471679688
+    },
+    "wall_speedup_vs_single": 1.3422502856451761,
+    "wall_speedup_vs_4tta": 5.3690011425807045
+  },
+  "prop2_curve_sample": [
+    {
+      "n_merged": 479,
+      "eps_bg": 0.0,
+      "prop_attn_l1_mean": 1.5271713493802963e-07,
+      "naive_attn_l1_mean": 1.0173285007476807,
+      "prop_output_mae": 1.8747323338175192e-07,
+      "naive_output_mae": 0.09878337383270264
+    },
+    {
+      "n_merged": 479,
+      "eps_bg": 0.01,
+      "prop_attn_l1_mean": 8.288625252816928e-08,
+      "naive_attn_l1_mean": 0.9841130375862122,
+      "prop_output_mae": 7.963693349211098e-08,
+      "naive_output_mae": 0.09457268565893173
+    },
+    {
+      "n_merged": 479,
+      "eps_bg": 0.05,
+      "prop_attn_l1_mean": 1.251104606581066e-07,
+      "naive_attn_l1_mean": 0.9087055921554565,
+      "prop_output_mae": 8.130817263918289e-08,
+      "naive_output_mae": 0.08378689736127853
+    },
+    {
+      "n_merged": 479,
+      "eps_bg": 0.1,
+      "prop_attn_l1_mean": 3.211048635876068e-07,
+      "naive_attn_l1_mean": 0.8839285373687744,
+      "prop_output_mae": 1.423953079893181e-07,
+      "naive_output_mae": 0.07796378433704376
+    },
+    {
+      "n_merged": 479,
+      "eps_bg": 0.2,
+      "prop_attn_l1_mean": 4.0253095789921645e-07,
+      "naive_attn_l1_mean": 1.0214015245437622,
+      "prop_output_mae": 6.792380418119137e-07,
+      "naive_output_mae": 0.09324809908866882
+    },
+    {
+      "n_merged": 479,
+      "eps_bg": 0.5,
+      "prop_attn_l1_mean": 6.72647047395003e-06,
+      "naive_attn_l1_mean": 0.8710253834724426,
+      "prop_output_mae": 2.9147968234610744e-06,
+      "naive_output_mae": 0.08028662949800491
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.0,
+      "prop_attn_l1_mean": 1.8249075139920024e-07,
+      "naive_attn_l1_mean": 1.3513275384902954,
+      "prop_output_mae": 2.8834844556513417e-07,
+      "naive_output_mae": 0.11784815043210983
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.01,
+      "prop_attn_l1_mean": 8.726835432071312e-08,
+      "naive_attn_l1_mean": 1.2985402345657349,
+      "prop_output_mae": 8.886093638693637e-08,
+      "naive_output_mae": 0.11851610988378525
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.05,
+      "prop_attn_l1_mean": 7.268081247957525e-08,
+      "naive_attn_l1_mean": 1.1617655754089355,
+      "prop_output_mae": 9.998043282166691e-08,
+      "naive_output_mae": 0.11535987257957458
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.1,
+      "prop_attn_l1_mean": 1.8180058702910173e-07,
+      "naive_attn_l1_mean": 1.2029281854629517,
+      "prop_output_mae": 1.8899567066910095e-07,
+      "naive_output_mae": 0.11264227330684662
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.2,
+      "prop_attn_l1_mean": 4.316014781124977e-07,
+      "naive_attn_l1_mean": 1.302350401878357,
+      "prop_output_mae": 8.134049380714714e-07,
+      "naive_output_mae": 0.12232143431901932
+    },
+    {
+      "n_merged": 890,
+      "eps_bg": 0.5,
+      "prop_attn_l1_mean": 7.456766525137937e-06,
+      "naive_attn_l1_mean": 1.179780125617981,
+      "prop_output_mae": 3.82166354029323e-06,
+      "naive_output_mae": 0.10479985922574997
+    }
+  ]
+}
