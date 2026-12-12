@@ -1141,15 +1141,16 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             and self.image_encoder.transformer.grad_checkpointing
             and not torch.jit.is_scripting()
         ):
-            out = checkpoint(
-                forward_resblock_fp32_attn,
-                block,
-                x,
-                attn_mask,
-                False,
-                return_vv_delta,
-                use_reentrant=False,
-            )
+            def _ckpt_fn(_x: torch.Tensor):
+                return forward_resblock_fp32_attn(
+                    block,
+                    _x,
+                    attn_mask=attn_mask,
+                    need_weights=False,
+                    return_vv_delta=return_vv_delta,
+                )
+
+            out = checkpoint(_ckpt_fn, x, use_reentrant=False)
             return (out[0], out[2]) if return_vv_delta else out[0]
         out = forward_resblock_fp32_attn(
             block,

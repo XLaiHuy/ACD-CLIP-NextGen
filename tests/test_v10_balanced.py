@@ -445,7 +445,7 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
 
 
 def test_v10_three_step_real_visa_cpu_train(clip_bundle):
-    """6. 3-step real-VisA CPU probe: epoch1 anchor, squared Dice on all imgs, zero frozen-CLIP grads."""
+    """6. 3-step real-VisA CPU probe with grad_checkpointing=True: epoch1 anchor, squared Dice, 0 CLIP grads."""
     seed_everything(PRIMARY_SEED, num_threads=2)
     cm, tok = clip_bundle
     arm_cfg = run_mod.parse_arm_model_kwargs("A5_full")
@@ -460,58 +460,62 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
     dl_gen = torch.Generator()
     dl_gen.manual_seed(PRIMARY_SEED)
     train_ds = ZSADSourceTrainDataset(
-        "VisA", img_size=IMG_SIZE, phys_aug_prob=arm_cfg.get("phys_aug_prob", 0.35), include_grayscale=arm_cfg["include_grayscale"]
+        "VisA", img_size=IMG_SIZE, phys_aug_prob=arm_cfg.get("phys_aug_prob", 0.25), include_grayscale=arm_cfg["include_grayscale"]
     )
     det_ce_weight = compute_det_class_balance_weights(train_ds.meta) if arm_cfg["det_class_balance"] else None
     loader = DataLoader(train_ds, batch_size=2, shuffle=True, num_workers=0, worker_init_fn=_seed_dataloader_worker, generator=dl_gen)
     model.attn_gateway.set_dfg_beta(0.10)
 
-    it = iter(loader)
-    for step_idx in range(1, 4):
-        batch = next(it)
-        if step_idx == 2:
-            anchor.snapshot_current_as_origin(
-                model, anchor_all_visual=True, epoch=1,
-                anchor_lora_a=arm_cfg["anchor_lora_a"],
-                anchor_text_and_qk=arm_cfg["anchor_text_and_qk"],
-                keep_lora_b_zero_origin=arm_cfg["anchor_keep_lora_b_zero"],
-                anchor_calib=arm_cfg["anchor_calib"],
+    cm.set_grad_checkpointing(True)
+    try:
+        it = iter(loader)
+        for step_idx in range(1, 4):
+            batch = next(it)
+            if step_idx == 2:
+                anchor.snapshot_current_as_origin(
+                    model, anchor_all_visual=True, epoch=1,
+                    anchor_lora_a=arm_cfg["anchor_lora_a"],
+                    anchor_text_and_qk=arm_cfg["anchor_text_and_qk"],
+                    keep_lora_b_zero_origin=arm_cfg["anchor_keep_lora_b_zero"],
+                    anchor_calib=arm_cfg["anchor_calib"],
+                )
+            stats = train_one_step(
+                model, batch, "VisA", optimizer,
+                anchor=(anchor if step_idx >= 2 else None),
+                anchor_lambda=arm_cfg["anchor_lambda"],
+                lambda_text_anchor=0.20,
+                use_tta_distill=False,
+                use_hpa_dsr=False, use_inter_pmax=False,
+                use_pos_only_dice=arm_cfg["use_pos_only_dice"],
+                use_squared_dice=arm_cfg["use_squared_dice"],
+                hybrid_squared_fg_dice=arm_cfg["hybrid_squared_fg_dice"],
+                lambda_bal_bce=arm_cfg["lambda_bal_bce"],
+                bal_bce_fg_weight=arm_cfg["bal_bce_fg_weight"],
+                bal_bce_any_fg=arm_cfg["bal_bce_any_fg"],
+                lambda_stage_seg=arm_cfg["lambda_stage_seg"],
+                lambda_stage_det=arm_cfg["lambda_stage_det"],
+                lambda_det_margin_cap=arm_cfg["lambda_det_margin_cap"],
+                det_margin_cap=arm_cfg["det_margin_cap"],
+                lambda_det_patch_contrast=arm_cfg["lambda_det_patch_contrast"],
+                use_logit_norm_cap=arm_cfg["use_logit_norm_cap"],
+                logit_norm_cap_lambda=arm_cfg["logit_norm_cap_lambda"],
+                logit_norm_cap_norm_cap=arm_cfg["logit_norm_cap_norm_cap"],
+                logit_norm_cap_margin_cap=arm_cfg["logit_norm_cap_margin_cap"],
+                logit_norm_cap_norm_weight=arm_cfg["logit_norm_cap_norm_weight"],
+                logit_norm_cap_inter_margin=arm_cfg["logit_norm_cap_inter_margin"],
+                logit_norm_cap_zero_offset=arm_cfg["logit_norm_cap_zero_offset"],
+                logit_norm_cap_intra_auc=arm_cfg["logit_norm_cap_intra_auc"],
+                logit_norm_cap_pos_margin_cap=arm_cfg["logit_norm_cap_pos_margin_cap"],
+                logit_norm_cap_neg_margin_cap=arm_cfg["logit_norm_cap_neg_margin_cap"],
+                logit_norm_cap_bg_pos_weight=arm_cfg["logit_norm_cap_bg_pos_weight"],
+                det_label_smoothing=arm_cfg["det_label_smoothing"],
+                det_ce_weight=det_ce_weight,
             )
-        stats = train_one_step(
-            model, batch, "VisA", optimizer,
-            anchor=(anchor if step_idx >= 2 else None),
-            anchor_lambda=arm_cfg["anchor_lambda"],
-            lambda_text_anchor=0.20,
-            use_tta_distill=False,
-            use_hpa_dsr=False, use_inter_pmax=False,
-            use_pos_only_dice=arm_cfg["use_pos_only_dice"],
-            use_squared_dice=arm_cfg["use_squared_dice"],
-            hybrid_squared_fg_dice=arm_cfg["hybrid_squared_fg_dice"],
-            lambda_bal_bce=arm_cfg["lambda_bal_bce"],
-            bal_bce_fg_weight=arm_cfg["bal_bce_fg_weight"],
-            bal_bce_any_fg=arm_cfg["bal_bce_any_fg"],
-            lambda_stage_seg=arm_cfg["lambda_stage_seg"],
-            lambda_stage_det=arm_cfg["lambda_stage_det"],
-            lambda_det_margin_cap=arm_cfg["lambda_det_margin_cap"],
-            det_margin_cap=arm_cfg["det_margin_cap"],
-            lambda_det_patch_contrast=arm_cfg["lambda_det_patch_contrast"],
-            use_logit_norm_cap=arm_cfg["use_logit_norm_cap"],
-            logit_norm_cap_lambda=arm_cfg["logit_norm_cap_lambda"],
-            logit_norm_cap_norm_cap=arm_cfg["logit_norm_cap_norm_cap"],
-            logit_norm_cap_margin_cap=arm_cfg["logit_norm_cap_margin_cap"],
-            logit_norm_cap_norm_weight=arm_cfg["logit_norm_cap_norm_weight"],
-            logit_norm_cap_inter_margin=arm_cfg["logit_norm_cap_inter_margin"],
-            logit_norm_cap_zero_offset=arm_cfg["logit_norm_cap_zero_offset"],
-            logit_norm_cap_intra_auc=arm_cfg["logit_norm_cap_intra_auc"],
-            logit_norm_cap_pos_margin_cap=arm_cfg["logit_norm_cap_pos_margin_cap"],
-            logit_norm_cap_neg_margin_cap=arm_cfg["logit_norm_cap_neg_margin_cap"],
-            logit_norm_cap_bg_pos_weight=arm_cfg["logit_norm_cap_bg_pos_weight"],
-            det_label_smoothing=arm_cfg["det_label_smoothing"],
-            det_ce_weight=det_ce_weight,
-        )
-        assert not stats["skipped_nonfinite"]
-        assert torch.isfinite(torch.tensor(stats["task_loss"]))
-        assert stats["max_effective_anchor_ratio"] <= 0.10 + 1e-6
+            assert not stats["skipped_nonfinite"]
+            assert torch.isfinite(torch.tensor(stats["task_loss"]))
+            assert stats["max_effective_anchor_ratio"] <= 0.10 + 1e-6
 
-    for name, p in model.clipmodel.named_parameters():
-        assert p.grad is None, f"Frozen CLIP parameter {name} received gradient!"
+        for name, p in model.clipmodel.named_parameters():
+            assert p.grad is None, f"Frozen CLIP parameter {name} received gradient!"
+    finally:
+        cm.set_grad_checkpointing(False)

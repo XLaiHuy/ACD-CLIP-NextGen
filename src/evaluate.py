@@ -13,6 +13,10 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+try:
+    from tqdm import tqdm
+except ImportError:  # pragma: no cover - optional progress bar fallback
+    tqdm = None
 
 NEXTGEN_ROOT = Path(__file__).resolve().parent.parent
 if str(NEXTGEN_ROOT) not in sys.path:
@@ -134,76 +138,93 @@ def evaluate_dataset(
                     num_workers=int(num_workers),
                     pin_memory=(device.type == "cuda"),
                 )
-                for batch in loader:
-                    images = batch["image"].to(device)
-                    with torch.no_grad(), torch.amp.autocast(
-                        device_type=device.type,
-                        dtype=eff_amp_dtype,
-                        enabled=eff_amp,
-                    ):
-                        seg_map, det_prob = model.forward_predict(
-                            images,
-                            dataset_name=target_dataset,
-                            class_names=list(batch["class_name"]),
-                            test_mode=True,
-                            force_dense=False,
-                        )
-                    seg_np = seg_map.detach().float().cpu().numpy().astype(np.float32)
-                    mask_np = (batch["mask"][:, 0].numpy() > 0).astype(np.uint8)
-                    lbl_np = batch["label"].numpy().astype(np.uint8)
-                    det_np = det_prob.detach().float().cpu().numpy().astype(np.float32)
-                    pmax_np = seg_np.reshape(seg_np.shape[0], -1).max(axis=1)
-                    if score_rule == "hybrid":
-                        img_scores_batch = 0.5 * det_np + 0.5 * pmax_np
-                    elif score_rule == "industrial":
-                        img_scores_batch = 0.9 * det_np + 0.1 * pmax_np
-                    else:
-                        img_scores_batch = det_np
-
-                    pooled_bin.update(seg_np, mask_np)
-                    pooled_pro.update(seg_np, mask_np)
-                    if not single_class:
-                        cls_bin.update(seg_np, mask_np)
-                        cls_pro.update(seg_np, mask_np)
-
-                    fnames = list(batch["file_name"])
-                    for b_i in range(seg_np.shape[0]):
-                        fn = fnames[b_i]
-                        is_exp = fn in exploratory_set
-                        is_cl_exp = fn in cluster_or_nd_set
-                        if has_holdout:
-                            if not is_exp:
-                                img_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                                img_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                            if not is_cl_exp:
-                                clust_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                                clust_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-
-                        y_i = int(lbl_np[b_i])
-                        sc_i = float(img_scores_batch[b_i])
-                        cls_labels.append(y_i)
-                        cls_scores.append(sc_i)
-                        all_labels.append(y_i)
-                        all_cls_scores.append(float(det_np[b_i]))
-                        all_max_scores.append(float(pmax_np[b_i]))
-                        all_image_ids.append(fn)
-                        all_classes.append(cls_name)
-                        all_clusters.append(extract_cluster_id(target_dataset, fn, cls_name))
-                        all_is_exploratory.append(is_exp)
-                        all_is_cluster_or_nd.append(is_cl_exp)
-
-                        m_i = mask_np[b_i]
-                        ph_i, nh_i = compute_pixel_score_histograms(seg_np[b_i], m_i)
-                        all_pos_hists.append(ph_i)
-                        all_neg_hists.append(nh_i)
-                        pos_sum = int(m_i.sum())
-                        if 0 < pos_sum < m_i.size:
-                            px_ap_i = compute_exact_ap(
-                                seg_np[b_i], m_i, metric_thresholds=None, pixel_stride=1
+                pbar = (
+                    tqdm(
+                        loader,
+                        total=len(loader),
+                        desc=f"[Eval {target_dataset}:{cls_name}]",
+                        mininterval=3.0,
+                        dynamic_ncols=True,
+                        file=sys.stdout,
+                        leave=False,
+                    )
+                    if tqdm is not None
+                    else None
+                )
+                try:
+                    for batch in (pbar if pbar is not None else loader):
+                        images = batch["image"].to(device)
+                        with torch.no_grad(), torch.amp.autocast(
+                            device_type=device.type,
+                            dtype=eff_amp_dtype,
+                            enabled=eff_amp,
+                        ):
+                            seg_map, det_prob = model.forward_predict(
+                                images,
+                                dataset_name=target_dataset,
+                                class_names=list(batch["class_name"]),
+                                test_mode=True,
+                                force_dense=False,
                             )
-                            all_img_ap.append(float(px_ap_i * 100.0))
+                        seg_np = seg_map.detach().float().cpu().numpy().astype(np.float32)
+                        mask_np = (batch["mask"][:, 0].numpy() > 0).astype(np.uint8)
+                        lbl_np = batch["label"].numpy().astype(np.uint8)
+                        det_np = det_prob.detach().float().cpu().numpy().astype(np.float32)
+                        pmax_np = seg_np.reshape(seg_np.shape[0], -1).max(axis=1)
+                        if score_rule == "hybrid":
+                            img_scores_batch = 0.5 * det_np + 0.5 * pmax_np
+                        elif score_rule == "industrial":
+                            img_scores_batch = 0.9 * det_np + 0.1 * pmax_np
                         else:
-                            all_img_ap.append(float("nan"))
+                            img_scores_batch = det_np
+
+                        pooled_bin.update(seg_np, mask_np)
+                        pooled_pro.update(seg_np, mask_np)
+                        if not single_class:
+                            cls_bin.update(seg_np, mask_np)
+                            cls_pro.update(seg_np, mask_np)
+
+                        fnames = list(batch["file_name"])
+                        for b_i in range(seg_np.shape[0]):
+                            fn = fnames[b_i]
+                            is_exp = fn in exploratory_set
+                            is_cl_exp = fn in cluster_or_nd_set
+                            if has_holdout:
+                                if not is_exp:
+                                    img_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                                    img_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                                if not is_cl_exp:
+                                    clust_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                                    clust_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+
+                            y_i = int(lbl_np[b_i])
+                            sc_i = float(img_scores_batch[b_i])
+                            cls_labels.append(y_i)
+                            cls_scores.append(sc_i)
+                            all_labels.append(y_i)
+                            all_cls_scores.append(float(det_np[b_i]))
+                            all_max_scores.append(float(pmax_np[b_i]))
+                            all_image_ids.append(fn)
+                            all_classes.append(cls_name)
+                            all_clusters.append(extract_cluster_id(target_dataset, fn, cls_name))
+                            all_is_exploratory.append(is_exp)
+                            all_is_cluster_or_nd.append(is_cl_exp)
+
+                            m_i = mask_np[b_i]
+                            ph_i, nh_i = compute_pixel_score_histograms(seg_np[b_i], m_i)
+                            all_pos_hists.append(ph_i)
+                            all_neg_hists.append(nh_i)
+                            pos_sum = int(m_i.sum())
+                            if 0 < pos_sum < m_i.size:
+                                px_ap_i = compute_exact_ap(
+                                    seg_np[b_i], m_i, metric_thresholds=None, pixel_stride=1
+                                )
+                                all_img_ap.append(float(px_ap_i * 100.0))
+                            else:
+                                all_img_ap.append(float("nan"))
+                finally:
+                    if pbar is not None:
+                        pbar.close()
 
                 c_auc, c_ap = cls_bin.compute()
                 c_pro = cls_pro.compute()

@@ -17,6 +17,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.optim.lr_scheduler import StepLR
 from torch.utils.data import DataLoader
+try:
+    from tqdm import tqdm
+except ImportError:  # pragma: no cover - optional progress bar fallback
+    tqdm = None
 
 NEXTGEN_ROOT = Path(__file__).resolve().parent.parent
 if str(NEXTGEN_ROOT) not in sys.path:
@@ -1672,63 +1676,88 @@ def main() -> int:
         step_stats = []
         budget_reports = []
         non_finite_skips = 0
-        for step_idx, batch in enumerate(loader, start=1):
-            stats = train_one_step(
-                model,
-                batch,
-                args.dataset,
-                optimizer,
-                anchor=(anchor if use_anchor_now else None),
-                anchor_lambda=args.anchor_lambda,
-                lambda_text_anchor=args.lambda_text_anchor,
-                use_tta_distill=tta_active,
-                lambda_tta=args.lambda_tta,
-                scaler=scaler,
-                use_amp=args.amp,
-                amp_dtype=amp_dtype,
-                use_hpa_dsr=args.use_hpa_dsr,
-                hpa_dsr_lambda=args.hpa_dsr_lambda,
-                use_inter_pmax=bool(args.use_inter_pmax),
-                inter_pmax_lambda=float(args.inter_pmax_lambda),
-                use_pos_only_dice=bool(args.use_pos_only_dice),
-                use_squared_dice=bool(args.use_squared_dice),
-                hybrid_squared_fg_dice=bool(args.hybrid_squared_fg_dice),
-                lambda_bal_bce=float(args.lambda_bal_bce),
-                lambda_stage_seg=float(args.lambda_stage_seg),
-                lambda_stage_det=float(args.lambda_stage_det),
-                use_logit_norm_cap=bool(args.use_logit_norm_cap),
-                logit_norm_cap_lambda=float(args.logit_norm_cap_lambda),
-                logit_norm_cap_norm_cap=float(args.logit_norm_cap_norm_cap),
-                logit_norm_cap_margin_cap=float(args.logit_norm_cap_margin_cap),
-                logit_norm_cap_norm_weight=float(args.logit_norm_cap_norm_weight),
-                logit_norm_cap_inter_margin=float(args.logit_norm_cap_inter_margin),
-                logit_norm_cap_zero_offset=bool(args.logit_norm_cap_zero_offset),
-                logit_norm_cap_intra_auc=float(args.logit_norm_cap_intra_auc),
-                logit_norm_cap_pos_margin_cap=args.logit_norm_cap_pos_margin_cap,
-                logit_norm_cap_neg_margin_cap=args.logit_norm_cap_neg_margin_cap,
-                logit_norm_cap_bg_pos_weight=float(args.logit_norm_cap_bg_pos_weight),
-                bal_bce_fg_weight=float(args.bal_bce_fg_weight),
-                bal_bce_any_fg=bool(args.bal_bce_any_fg),
-                lambda_det_margin_cap=float(args.lambda_det_margin_cap),
-                det_margin_cap=float(args.det_margin_cap),
-                lambda_det_patch_contrast=float(args.lambda_det_patch_contrast),
-                det_label_smoothing=float(args.det_label_smoothing),
-                det_ce_weight=det_ce_weight,
-                max_family_radii=args.max_family_radius,
+        total_steps = int(args.max_steps_per_epoch) if int(args.max_steps_per_epoch) > 0 else len(loader)
+        pbar = (
+            tqdm(
+                loader,
+                total=total_steps,
+                desc=f"[E{epoch:02d}/{args.epochs:02d}]",
+                mininterval=5.0,
+                dynamic_ncols=True,
+                file=sys.stdout,
             )
-            if stats.get("skipped_nonfinite"):
-                non_finite_skips += 1
-                if non_finite_skips > 20:
-                    raise RuntimeError(
-                        f"Aborting epoch {epoch}: excessive non_finite_skips={non_finite_skips} > 20."
-                    )
-            else:
-                step_stats.append({k: v for k, v in stats.items() if k != "budget_report"})
-                fams = stats.get("budget_report", {}).get("families")
-                if fams:
-                    budget_reports.append(fams)
-            if args.max_steps_per_epoch > 0 and step_idx >= args.max_steps_per_epoch:
-                break
+            if tqdm is not None
+            else None
+        )
+        batch_iter = pbar if pbar is not None else loader
+        try:
+            for step_idx, batch in enumerate(batch_iter, start=1):
+                stats = train_one_step(
+                    model,
+                    batch,
+                    args.dataset,
+                    optimizer,
+                    anchor=(anchor if use_anchor_now else None),
+                    anchor_lambda=args.anchor_lambda,
+                    lambda_text_anchor=args.lambda_text_anchor,
+                    use_tta_distill=tta_active,
+                    lambda_tta=args.lambda_tta,
+                    scaler=scaler,
+                    use_amp=args.amp,
+                    amp_dtype=amp_dtype,
+                    use_hpa_dsr=args.use_hpa_dsr,
+                    hpa_dsr_lambda=args.hpa_dsr_lambda,
+                    use_inter_pmax=bool(args.use_inter_pmax),
+                    inter_pmax_lambda=float(args.inter_pmax_lambda),
+                    use_pos_only_dice=bool(args.use_pos_only_dice),
+                    use_squared_dice=bool(args.use_squared_dice),
+                    hybrid_squared_fg_dice=bool(args.hybrid_squared_fg_dice),
+                    lambda_bal_bce=float(args.lambda_bal_bce),
+                    lambda_stage_seg=float(args.lambda_stage_seg),
+                    lambda_stage_det=float(args.lambda_stage_det),
+                    use_logit_norm_cap=bool(args.use_logit_norm_cap),
+                    logit_norm_cap_lambda=float(args.logit_norm_cap_lambda),
+                    logit_norm_cap_norm_cap=float(args.logit_norm_cap_norm_cap),
+                    logit_norm_cap_margin_cap=float(args.logit_norm_cap_margin_cap),
+                    logit_norm_cap_norm_weight=float(args.logit_norm_cap_norm_weight),
+                    logit_norm_cap_inter_margin=float(args.logit_norm_cap_inter_margin),
+                    logit_norm_cap_zero_offset=bool(args.logit_norm_cap_zero_offset),
+                    logit_norm_cap_intra_auc=float(args.logit_norm_cap_intra_auc),
+                    logit_norm_cap_pos_margin_cap=args.logit_norm_cap_pos_margin_cap,
+                    logit_norm_cap_neg_margin_cap=args.logit_norm_cap_neg_margin_cap,
+                    logit_norm_cap_bg_pos_weight=float(args.logit_norm_cap_bg_pos_weight),
+                    bal_bce_fg_weight=float(args.bal_bce_fg_weight),
+                    bal_bce_any_fg=bool(args.bal_bce_any_fg),
+                    lambda_det_margin_cap=float(args.lambda_det_margin_cap),
+                    det_margin_cap=float(args.det_margin_cap),
+                    lambda_det_patch_contrast=float(args.lambda_det_patch_contrast),
+                    det_label_smoothing=float(args.det_label_smoothing),
+                    det_ce_weight=det_ce_weight,
+                    max_family_radii=args.max_family_radius,
+                )
+                if stats.get("skipped_nonfinite"):
+                    non_finite_skips += 1
+                    if non_finite_skips > 20:
+                        raise RuntimeError(
+                            f"Aborting epoch {epoch}: excessive non_finite_skips={non_finite_skips} > 20."
+                        )
+                else:
+                    step_stats.append({k: v for k, v in stats.items() if k != "budget_report"})
+                    if pbar is not None:
+                        pbar.set_postfix(
+                            loss=f"{stats['task_loss']:.3f}",
+                            seg=f"{stats['seg_loss']:.3f}",
+                            det=f"{stats['det_loss']:.3f}",
+                            refresh=False,
+                        )
+                    fams = stats.get("budget_report", {}).get("families")
+                    if fams:
+                        budget_reports.append(fams)
+                if args.max_steps_per_epoch > 0 and step_idx >= args.max_steps_per_epoch:
+                    break
+        finally:
+            if pbar is not None:
+                pbar.close()
 
         if len(step_stats) == 0:
             raise RuntimeError(
