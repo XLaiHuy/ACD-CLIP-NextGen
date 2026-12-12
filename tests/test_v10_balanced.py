@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -207,6 +208,7 @@ def test_v10_balanced_param_budget_postln_and_guards(clip_bundle):
     assert component_sum == bd["total_trainable"]
 
     cfg = model.get_architecture_config()
+    assert cfg["arch_version"] == "v10-CleanCore"
     assert cfg["post_ln_head_mode"] is True
     assert cfg["seg_nl_act"] == "tanh" and cfg["det_nl_act"] == "tanh"
     assert cfg["use_peer_centering"] is False
@@ -216,6 +218,8 @@ def test_v10_balanced_param_budget_postln_and_guards(clip_bundle):
     assert a5_flags[a5_flags.index("--phys_aug_prob") + 1] == "0.25"
     assert arm_cfg["hybrid_squared_fg_dice"] is False
     assert arm_cfg["lambda_bal_bce"] == 0.0
+    assert arm_cfg["lambda_stage_seg"] == 0.0
+    assert arm_cfg["det_tri_weights"] == (0.50, 0.50, 0.00)
     assert arm_cfg["lambda_det_margin_cap"] == 0.0
     assert arm_cfg["use_logit_norm_cap"] is False
     assert model.det_tri_evidence is True and model.det_seg_peak_fusion is False
@@ -318,9 +322,22 @@ def test_v10_nonlocal_peer_centering_suppression_and_causality(clip_bundle):
     assert float(contour_scores.mean().item()) < 0.42, f"Contours not suppressed: {contour_scores.mean().item()}"
     assert anom_score > 0.65, f"Unique focal anomaly suppressed unexpectedly: {anom_score}"
 
-    # Tiny-grid fallback guard (N=16 with radius=6)
-    tiny_adj = model._apply_nonlocal_peer_centering(torch.randn(2, 16), F.normalize(torch.randn(2, 16, 768), dim=-1))
-    assert torch.isfinite(tiny_adj).all()
+    # Tiny-grid fallback guard (N=16 with radius=6): zero admissible peers -> exact 0.0 penalty
+    tiny_cos = torch.randn(2, 16)
+    tiny_adj = model._apply_nonlocal_peer_centering(tiny_cos, F.normalize(torch.randn(2, 16, 768), dim=-1))
+    assert torch.isfinite(tiny_adj).all() and torch.allclose(tiny_adj, tiny_cos)
+
+    # All-sink fallback guard & median isolation: sink tokens never re-admitted and never skew mu_0
+    sink_mask_all = torch.ones((1, n_tok), dtype=torch.bool)
+    adj_all_sink = model._apply_nonlocal_peer_centering(cos_img0.unsqueeze(0), u_img0.unsqueeze(0), sink_mask=sink_mask_all)
+    assert torch.allclose(adj_all_sink, cos_img0.unsqueeze(0))
+
+    cos_with_sink = cos_img0.clone()
+    cos_with_sink[0] = 10.0  # outlier sink value must be excluded from mu_0
+    sink_one = torch.zeros((1, n_tok), dtype=torch.bool)
+    sink_one[0, 0] = True
+    adj_sink_excl = model._apply_nonlocal_peer_centering(cos_with_sink.unsqueeze(0), u_img0.unsqueeze(0), sink_mask=sink_one)
+    assert float((adj_sink_excl[0, 1:] - adj_b1_det[0, 1:]).abs().max().item()) < 0.05
 
 
 def test_v10_include_grayscale_exact_achromatic():
@@ -519,3 +536,31 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
             assert p.grad is None, f"Frozen CLIP parameter {name} received gradient!"
     finally:
         cm.set_grad_checkpointing(False)
+
+
+def test_v10_real_cli_one_step_with_tqdm(tmp_path: Path):
+    """7. Real benchmark CLI 1-step train (with tqdm postfix active) saves CleanCore ckpts cleanly."""
+    ckpt_dir = tmp_path / "ckpt_cli"
+    runs_p = tmp_path / "runs_cli.jsonl"
+    cmd = [
+        sys.executable,
+        str(BENCHMARK_SCRIPTS_DIR / "run_benchmark.py"),
+        "--runs_path", str(runs_p),
+        "train",
+        "--arm_name", "A5_full",
+        "--dataset", "VisA",
+        "--epochs", "1",
+        "--batch_size", "2",
+        "--max_steps_per_epoch", "1",
+        "--seed", "0",
+        "--n_groups", "3",
+        "--save_path", str(ckpt_dir),
+    ]
+    res = subprocess.run(cmd, cwd=str(NEXTGEN_ROOT), capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"CLI 1-step failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    ckpt_e1 = ckpt_dir / "adapter_e01.pth"
+    resume_p = ckpt_dir / "resume_latest.pth"
+    assert ckpt_e1.exists() and resume_p.exists()
+    payload = torch.load(ckpt_e1, map_location="cpu", weights_only=True)
+    assert payload["arch_version"] == "v10-CleanCore"
+    assert payload["use_peer_centering"] is False

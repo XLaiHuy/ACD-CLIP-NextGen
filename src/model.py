@@ -415,6 +415,8 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             self.arch_version = str(arch_version)
         elif self.use_peer_centering:
             self.arch_version = "v10-Balanced-PeerCLIP"
+        elif bool(post_ln_head_mode) and self.seg_nl_act == "tanh" and self.det_nl_act == "tanh":
+            self.arch_version = "v10-CleanCore"
         elif (
             self.unit_axis_seg_head
             and self.unit_axis_det_head
@@ -1324,6 +1326,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         use_cuda_bf16 = (
             images.device.type == "cuda"
             and (not torch.is_autocast_enabled())
+            and torch.cuda.get_device_capability(images.device)[0] >= 8
             and torch.cuda.is_bf16_supported()
         )
         def _bf16_ctx():
@@ -1862,11 +1865,10 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         if sink_mask is not None:
             s_mask = sink_mask.bool().to(device=cos_g.device)
             excl_bn = excl_bn | s_mask.unsqueeze(1)
-        # Fallback to diagonal exclusion if any row has zero valid non-local peers (e.g., tiny mock grids)
-        all_masked = excl_bn.all(dim=-1, keepdim=True)
-        if bool(all_masked.any()):
-            diag_bn = torch.eye(n_tok, dtype=torch.bool, device=cos_g.device).unsqueeze(0).expand_as(excl_bn)
-            excl_bn = torch.where(all_masked, diag_bn, excl_bn)
+        all_masked_rows = excl_bn.all(dim=-1)  # [B, N]
+        if bool(all_masked_rows.any()):
+            # Unmask dummy entries for numerical safety in softmax, then zero penalty below (never re-admit sinks)
+            excl_bn = excl_bn.masked_fill(all_masked_rows.unsqueeze(-1), False)
 
         with torch.no_grad():
             u_f = F.normalize(u_frozen.float(), dim=-1, eps=1e-6)
@@ -1878,9 +1880,17 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             cos_det = cos_g.detach().float()
             peer_scores = torch.gather(cos_det, 1, top_idx.reshape(bsz, -1)).reshape(bsz, n_tok, k_eff)
             mu_peer = (w_peer * peer_scores).sum(dim=-1)
-            mu_0 = cos_det.median(dim=-1, keepdim=True).values
+            if sink_mask is not None:
+                valid_tok = ~sink_mask.bool().to(device=cos_g.device)
+                cos_valid = cos_det.masked_fill(~valid_tok, float("nan"))
+                mu_0_valid = torch.nanmedian(cos_valid, dim=-1, keepdim=True).values
+                mu_0 = torch.where(torch.isfinite(mu_0_valid), mu_0_valid, cos_det.median(dim=-1, keepdim=True).values)
+            else:
+                mu_0 = cos_det.median(dim=-1, keepdim=True).values
             gate = torch.sigmoid(12.0 * (rho - float(self.peer_sim_thresh)))
             penalty = float(self.peer_centering_weight) * gate * F.relu(mu_peer - mu_0)
+            if bool(all_masked_rows.any()):
+                penalty = penalty.masked_fill(all_masked_rows, 0.0)
         return cos_g.float() - penalty
 
     def compute_stage_seg_logits(

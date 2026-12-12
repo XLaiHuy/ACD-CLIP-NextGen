@@ -243,6 +243,7 @@ class InternalTextAdapter(nn.Module):
             )
             use_cuda_bf16 = (
                 x_emb.device.type == "cuda"
+                and torch.cuda.get_device_capability(x_emb.device)[0] >= 8
                 and torch.cuda.is_bf16_supported()
             )
             for i in range(total_layers):

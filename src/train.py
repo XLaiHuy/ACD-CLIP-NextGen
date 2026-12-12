@@ -1746,8 +1746,8 @@ def main() -> int:
                     if pbar is not None:
                         pbar.set_postfix(
                             loss=f"{stats['task_loss']:.3f}",
-                            seg=f"{stats['seg_loss']:.3f}",
-                            det=f"{stats['det_loss']:.3f}",
+                            seg=f"{stats['loss_seg']:.3f}",
+                            det=f"{stats['loss_det']:.3f}",
                             refresh=False,
                         )
                     fams = stats.get("budget_report", {}).get("families")

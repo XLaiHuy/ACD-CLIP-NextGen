@@ -433,7 +433,8 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["lambda_bal_bce"] == 0.0
     assert a5["bal_bce_fg_weight"] == 0.15
     assert a5["bal_bce_any_fg"] is False
-    assert a5["lambda_stage_seg"] == 0.25
+    assert a5["lambda_stage_seg"] == 0.0
+    assert a5["det_tri_weights"] == (0.50, 0.50, 0.00)
     assert a5["lambda_stage_det"] == 0.20
     assert a5["lambda_det_margin_cap"] == 0.0
     assert a5["det_margin_cap"] == 4.0
