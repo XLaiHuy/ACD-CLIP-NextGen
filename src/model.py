@@ -201,6 +201,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         post_ln_head_mode: bool = False,
         seg_stage2_post_ln: bool = True,
         nl_gate_max: float = 0.45,
+        nl_gate_init: float = -1.1,
         text_mode: str = "internal_lora_softprompt",
         text_lora_rank: int = 16,
         text_lora_alpha: float = 2.0,
@@ -292,6 +293,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         peer_excl_radius: int = 6,
         peer_sim_thresh: float = 0.80,
         peer_sim_temp: float = 0.05,
+        peer_mode: str = "mean",
         propagate_merged_bg: bool = True,
         n_bg_clusters: int = DEFAULT_N_BG_CLUSTERS,
         bg_cluster_mode: str = DEFAULT_BG_CLUSTER_MODE,
@@ -404,17 +406,30 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             raise ValueError(f"peer_excl_radius must be >= 0, got {peer_excl_radius}")
         if float(peer_sim_temp) <= 0.0:
             raise ValueError(f"peer_sim_temp must be positive, got {peer_sim_temp}")
+        if str(peer_mode) not in ("mean", "q25_norm_gate"):
+            raise ValueError(f"Unsupported peer_mode={peer_mode!r}; expected 'mean' or 'q25_norm_gate'")
         self.use_peer_centering = bool(use_peer_centering)
         self.peer_centering_weight = float(peer_centering_weight)
         self.peer_topk = int(peer_topk)
         self.peer_excl_radius = int(peer_excl_radius)
         self.peer_sim_thresh = float(peer_sim_thresh)
         self.peer_sim_temp = float(peer_sim_temp)
+        self.peer_mode = str(peer_mode)
         self._peer_excl_mask_cache: dict[tuple[int, int, int, str], torch.Tensor] = {}
         if arch_version is not None:
             self.arch_version = str(arch_version)
+        elif self.use_peer_centering and self.peer_mode == "q25_norm_gate":
+            self.arch_version = "v11-NormalGated-PeerCLIP"
         elif self.use_peer_centering:
             self.arch_version = "v10-Balanced-PeerCLIP"
+        elif (
+            bool(post_ln_head_mode)
+            and self.seg_nl_act == "tanh"
+            and self.det_nl_act == "tanh"
+            and (not self.det_tri_evidence)
+            and float(nl_gate_max) > 0.35
+        ):
+            self.arch_version = "v11-CleanCore"
         elif bool(post_ln_head_mode) and self.seg_nl_act == "tanh" and self.det_nl_act == "tanh":
             self.arch_version = "v10-CleanCore"
         elif (
@@ -480,6 +495,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         self.post_ln_head_mode = bool(post_ln_head_mode)
         self.seg_stage2_post_ln = bool(seg_stage2_post_ln)
         self.nl_gate_max = float(nl_gate_max)
+        self.nl_gate_init = float(nl_gate_init)
         self._folded_eval_enabled: bool = False
         self._raw_t0_cache: dict[tuple[str, str], torch.Tensor] = {}
 
@@ -610,6 +626,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             stage_ln_clip_last_only=self.stage_ln_clip_last_only,
             post_ln_mode=self.post_ln_head_mode,
             nl_gate_max=self.nl_gate_max,
+            nl_gate_init=self.nl_gate_init,
             seg_stage2_post_ln=self.seg_stage2_post_ln,
             seg_gamma_w0_mins=self.seg_gamma_w0_mins,
             det_gamma_w0_mins=self.det_gamma_w0_mins,
@@ -862,6 +879,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             "peer_excl_radius": self.peer_excl_radius,
             "peer_sim_thresh": self.peer_sim_thresh,
             "peer_sim_temp": self.peer_sim_temp,
+            "peer_mode": self.peer_mode,
             "smooth_calib_bounds": self.smooth_calib_bounds,
             "seg_calib_min_scale": self.seg_calib_min_scale,
             "det_calib_min_scale": self.det_calib_min_scale,
@@ -929,6 +947,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             "post_ln_head_mode": self.post_ln_head_mode,
             "seg_stage2_post_ln": self.seg_stage2_post_ln,
             "nl_gate_max": self.nl_gate_max,
+            "nl_gate_init": self.nl_gate_init,
             "gamma_w0_inits": list(self.gamma_w0_inits),
             "seg_gamma_w0_inits": list(self.seg_gamma_w0_inits),
             "det_gamma_w0_inits": list(self.det_gamma_w0_inits),
@@ -1851,6 +1870,9 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         cos_g: torch.Tensor,
         u_frozen: torch.Tensor,
         sink_mask: torch.Tensor | None = None,
+        *,
+        calib_scale: torch.Tensor | float | None = None,
+        calib_bias: torch.Tensor | float | None = None,
     ) -> torch.Tensor:
         """Causal per-image 0-param non-local frozen-CLIP peer baseline subtraction."""
         bsz, n_tok = cos_g.shape
@@ -1879,7 +1901,6 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             rho = (w_peer * top_sim).sum(dim=-1)
             cos_det = cos_g.detach().float()
             peer_scores = torch.gather(cos_det, 1, top_idx.reshape(bsz, -1)).reshape(bsz, n_tok, k_eff)
-            mu_peer = (w_peer * peer_scores).sum(dim=-1)
             if sink_mask is not None:
                 valid_tok = ~sink_mask.bool().to(device=cos_g.device)
                 cos_valid = cos_det.masked_fill(~valid_tok, float("nan"))
@@ -1888,7 +1909,22 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             else:
                 mu_0 = cos_det.median(dim=-1, keepdim=True).values
             gate = torch.sigmoid(12.0 * (rho - float(self.peer_sim_thresh)))
-            penalty = float(self.peer_centering_weight) * gate * F.relu(mu_peer - mu_0)
+            if self.peer_mode == "q25_norm_gate":
+                q_peer = torch.quantile(peer_scores, 0.25, dim=-1)
+                if calib_scale is not None and calib_bias is not None:
+                    sc_f = calib_scale.detach().float() if isinstance(calib_scale, torch.Tensor) else float(calib_scale)
+                    bi_f = calib_bias.detach().float() if isinstance(calib_bias, torch.Tensor) else float(calib_bias)
+                    if self.seg_logit_calib is not None and self.seg_logit_calib.threshold_centered:
+                        p_peer = torch.sigmoid(sc_f * (q_peer - bi_f))
+                    else:
+                        p_peer = torch.sigmoid(sc_f * q_peer - bi_f)
+                    norm_gate = 1.0 - p_peer
+                else:
+                    norm_gate = 1.0
+                penalty = float(self.peer_centering_weight) * gate * norm_gate * F.relu(q_peer - mu_0)
+            else:
+                mu_peer = (w_peer * peer_scores).sum(dim=-1)
+                penalty = float(self.peer_centering_weight) * gate * F.relu(mu_peer - mu_0)
             if bool(all_masked_rows.any()):
                 penalty = penalty.masked_fill(all_masked_rows, 0.0)
         return cos_g.float() - penalty
@@ -1939,7 +1975,13 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
                 s_g, b_g = self.seg_logit_calib.scale_and_bias(s_idx)
                 cos_g = torch.einsum("bnd,bd->bn", seg_tok.float(), d_hat)
                 if self.use_peer_centering and u_frozen is not None:
-                    cos_g = self._apply_nonlocal_peer_centering(cos_g, u_frozen, sink_mask=sink_mask)
+                    cos_g = self._apply_nonlocal_peer_centering(
+                        cos_g,
+                        u_frozen,
+                        sink_mask=sink_mask,
+                        calib_scale=s_g,
+                        calib_bias=b_g,
+                    )
                 if self.seg_logit_calib.threshold_centered:
                     margin_g = s_g * (cos_g - b_g)
                 else:

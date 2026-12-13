@@ -348,13 +348,13 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["use_vv_seg"] is False
     assert a5["vv_mode"] == "hybrid19"
     assert a5["image_levels"] == [8, 16, 24]
-    assert a5["text_levels"] == [4, 8, 12]
+    assert a5["text_levels"] == [8, 10, 12]
     assert a5["decoder_mode"] == "stationary_multiscale"
     assert a5["blur_in_train"] is False
     assert a5["prob_space_smoothing"] is False
     assert a5["decoder_bounded_gates"] is False
-    assert a5["decoder_mid_kernel"] == 7
-    assert a5["decoder_mid_sigma"] == 1.15
+    assert a5["decoder_mid_kernel"] == 5
+    assert a5["decoder_mid_sigma"] == 0.9
     assert a5["unit_axis_seg_head"] is True
     assert a5["ortho_seg_diff"] is True
     assert a5["use_seg_prior_bias"] is False
@@ -363,32 +363,32 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["seg_calib_init_scale"] == 10.0
     assert a5["seg_calib_init_bias"] == 0.0
     assert a5["seg_calib_min_scale"] == 2.0
-    assert a5["seg_calib_max_scale"] == 10.5
+    assert a5["seg_calib_max_scale"] == 13.0
     assert a5["seg_calib_min_bias"] == -0.10
-    assert a5["seg_calib_max_bias"] == 0.25
+    assert a5["seg_calib_max_bias"] == 0.35
     assert a5["seg_calib_threshold_centered"] is True
-    assert a5["calib_lr"] == 5e-4
+    assert a5["calib_lr"] == 1.5e-3
     assert a5["unit_axis_det_head"] is True
     assert a5["ortho_det_diff"] is True
     assert a5["det_calib_threshold_centered"] is True
-    assert a5["det_calib_init_scale"] == 4.5
+    assert a5["det_calib_init_scale"] == 6.0
     assert a5["det_calib_init_bias"] == 0.0
     assert a5["det_calib_min_scale"] == 1.5
-    assert a5["det_calib_max_scale"] == 6.0
+    assert a5["det_calib_max_scale"] == 12.0
     assert a5["det_calib_min_bias"] == -0.10
     assert a5["det_calib_max_bias"] == 0.50
-    assert a5["det_gem_beta_max"] == 0.15
-    assert a5["det_gem_beta_shift"] == 1.5
+    assert a5["det_gem_beta_max"] == 0.65
+    assert a5["det_gem_beta_shift"] == 0.5
     assert a5["det_seg_attn_tau"] == 0.0
     assert a5["det_gem_on_seg"] is False
-    assert a5["det_tri_evidence"] is True
+    assert a5["det_tri_evidence"] is False
     assert a5["det_seg_peak_fusion"] is False
     assert a5["det_seg_peak_weight"] == 0.35
     assert a5["det_seg_peak_center"] == 0.5
     assert a5["det_seg_peak_scale"] == 3.0
     assert a5["det_label_smoothing"] == 0.05
     assert a5["det_class_balance"] is True
-    assert a5["det_nl_rank"] == 32
+    assert a5["det_nl_rank"] == 48
     assert a5["seg_nl_act"] == "tanh"
     assert a5["det_nl_act"] == "tanh"
     assert a5["head_nl_dropout"] == 0.0
@@ -397,10 +397,11 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["train_blur_fine_only"] is False
     assert a5["smooth_dw_gate"] is True
     assert a5["seg_stage2_post_ln"] is False
-    assert a5["nl_gate_max"] == 0.30
+    assert a5["nl_gate_max"] == 0.55
+    assert a5["nl_gate_init"] == -0.4
     assert a5["dw_lora_alpha"] == 1.0
     assert a5["dw_trust_mu"] == 2.5
-    assert a5["dw_max_w"] == 0.25
+    assert a5["dw_max_w"] == 0.30
     assert a5["text_trust_mu"] == 2.5
     assert a5["text_max_w"] == 0.35
     assert a5["text_anchor_hinge_diff"] is True
@@ -424,8 +425,9 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["use_peer_centering"] is False
     assert a5["peer_centering_weight"] == 0.50
     assert a5["peer_topk"] == 16
-    assert a5["peer_excl_radius"] == 6
+    assert a5["peer_excl_radius"] == 10
     assert a5["peer_sim_thresh"] == 0.80
+    assert a5["peer_mode"] == "q25_norm_gate"
     assert a5["include_grayscale"] is True
     assert a5["use_pos_only_dice"] is False
     assert a5["use_squared_dice"] is True
@@ -433,7 +435,8 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["lambda_bal_bce"] == 0.0
     assert a5["bal_bce_fg_weight"] == 0.15
     assert a5["bal_bce_any_fg"] is False
-    assert a5["lambda_stage_seg"] == 0.0
+    assert a5["lambda_stage_seg"] == 0.25
+    assert a5["stage_seg_clean"] is True
     assert a5["det_tri_weights"] == (0.50, 0.50, 0.00)
     assert a5["lambda_stage_det"] == 0.20
     assert a5["lambda_det_margin_cap"] == 0.0
@@ -454,11 +457,11 @@ def test_v4_round3_signoff_closures(tmp_path: Path):
     assert a5["propagate_merged_bg"] is True
     assert a5["keep_ratios"] == (1.0, 1.0)
     assert a5["n_bg_clusters"] == 4
-    assert a5["anchor_mode"] == "epoch1"
+    assert a5["anchor_mode"] == "epoch3"
     assert a5["anchor_lora_a"] is True
     assert a5["anchor_text_and_qk"] is True
     assert a5["anchor_keep_lora_b_zero"] is False
-    assert a5["anchor_calib"] is True
+    assert a5["anchor_calib"] is False
 
     with pytest.raises(ValueError, match="Unknown ablation arm_name"):
         run_mod.parse_arm_model_kwargs("nonexistent_arm")

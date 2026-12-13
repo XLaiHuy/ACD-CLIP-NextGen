@@ -353,6 +353,7 @@ class DualCLIPAnchoredTaskHeads(nn.Module):
         stage_ln_clip_last_only: bool = False,
         post_ln_mode: bool = False,
         nl_gate_max: float = 0.60,
+        nl_gate_init: float = -1.1,
         seg_stage2_post_ln: bool = False,
         seg_gamma_w0_mins: tuple[float, ...] | None = None,
         det_gamma_w0_mins: tuple[float, ...] | None = None,
@@ -421,6 +422,7 @@ class DualCLIPAnchoredTaskHeads(nn.Module):
                 init_stage_ln_from_clip=(not stage_ln_clip_last_only) or (g_idx == int(n_groups) - 1),
                 post_ln_mode=bool(post_ln_mode or (seg_stage2_post_ln and g_idx == int(n_groups) - 1)),
                 nl_gate_max=nl_gate_max,
+                nl_gate_init=nl_gate_init,
                 gamma_w0_min=seg_w0_mins[g_idx],
                 gamma_w0_max=seg_w0_maxs[g_idx],
                 learnable_gamma_w0=(
@@ -446,6 +448,7 @@ class DualCLIPAnchoredTaskHeads(nn.Module):
                 init_stage_ln_from_clip=(not stage_ln_clip_last_only) or (g_idx == int(n_groups) - 1),
                 post_ln_mode=post_ln_mode,
                 nl_gate_max=nl_gate_max,
+                nl_gate_init=nl_gate_init,
                 gamma_w0_min=det_w0_mins[g_idx],
                 gamma_w0_max=det_w0_maxs[g_idx],
                 learnable_gamma_w0=(

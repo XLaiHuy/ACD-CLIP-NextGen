@@ -80,6 +80,7 @@ def _build_v10_model(clip_model, tokenize, arm_cfg: dict) -> SparseSubProtoCoPSA
         seg_gamma_w0_maxs=arm_cfg["seg_gamma_w0_maxs"],
         det_gamma_w0_maxs=arm_cfg["det_gamma_w0_maxs"],
         nl_gate_max=arm_cfg["nl_gate_max"],
+        nl_gate_init=arm_cfg.get("nl_gate_init", -1.1),
         text_mode=arm_cfg["text_mode"],
         text_adapt_weight=arm_cfg["text_adapt_weight"],
         text_trust_mu=arm_cfg["text_trust_mu"],
@@ -146,6 +147,7 @@ def _build_v10_model(clip_model, tokenize, arm_cfg: dict) -> SparseSubProtoCoPSA
         peer_excl_radius=arm_cfg["peer_excl_radius"],
         peer_sim_thresh=arm_cfg["peer_sim_thresh"],
         peer_sim_temp=arm_cfg["peer_sim_temp"],
+        peer_mode=arm_cfg.get("peer_mode", "mean"),
         propagate_merged_bg=arm_cfg["propagate_merged_bg"],
         n_bg_clusters=arm_cfg["n_bg_clusters"],
         bg_cluster_mode=arm_cfg["bg_cluster_mode"],
@@ -208,27 +210,34 @@ def test_v10_balanced_param_budget_postln_and_guards(clip_bundle):
     assert component_sum == bd["total_trainable"]
 
     cfg = model.get_architecture_config()
-    assert cfg["arch_version"] == "v10-CleanCore"
+    assert cfg["arch_version"] == "v11-CleanCore"
     assert cfg["post_ln_head_mode"] is True
     assert cfg["seg_nl_act"] == "tanh" and cfg["det_nl_act"] == "tanh"
     assert cfg["use_peer_centering"] is False
+    assert cfg["peer_mode"] == "q25_norm_gate"
+    assert cfg["nl_gate_max"] == 0.55 and cfg["nl_gate_init"] == -0.4
+    assert cfg["text_levels"] == [8, 10, 12]
     assert arm_cfg["smooth_calib_bounds"] is True
-    assert arm_cfg["seg_calib_max_bias"] == 0.25
+    assert arm_cfg["seg_calib_max_scale"] == 13.0
+    assert arm_cfg["seg_calib_max_bias"] == 0.35
+    assert arm_cfg["dw_max_w"] == 0.30
+    assert arm_cfg["decoder_mid_kernel"] == 5 and arm_cfg["decoder_mid_sigma"] == 0.9
     a5_flags = run_mod.ABLATION_ARMS["A5_full"]
     assert a5_flags[a5_flags.index("--phys_aug_prob") + 1] == "0.25"
     assert arm_cfg["hybrid_squared_fg_dice"] is False
     assert arm_cfg["lambda_bal_bce"] == 0.0
-    assert arm_cfg["lambda_stage_seg"] == 0.0
-    assert arm_cfg["det_tri_weights"] == (0.50, 0.50, 0.00)
+    assert arm_cfg["lambda_stage_seg"] == 0.25
+    assert arm_cfg["stage_seg_clean"] is True
+    assert arm_cfg["anchor_mode"] == "epoch3" and arm_cfg["anchor_calib"] is False
     assert arm_cfg["lambda_det_margin_cap"] == 0.0
     assert arm_cfg["use_logit_norm_cap"] is False
-    assert model.det_tri_evidence is True and model.det_seg_peak_fusion is False
+    assert model.det_tri_evidence is False and model.det_seg_peak_fusion is False
 
-    # Step 2 (Peer Centering enabled): exact 0 additional trainable params & v10-Balanced-PeerCLIP tag
+    # Step 2 (NormalGated PeerCLIP enabled): exact 0 additional trainable params & v11-NormalGated-PeerCLIP tag
     peer_cfg = dict(arm_cfg, use_peer_centering=True)
     model_peer = _build_v10_model(cm, tok, peer_cfg)
     assert model_peer.parameter_breakdown()["total_trainable"] == bd["total_trainable"]
-    assert model_peer.get_architecture_config()["arch_version"] == "v10-Balanced-PeerCLIP"
+    assert model_peer.get_architecture_config()["arch_version"] == "v11-NormalGated-PeerCLIP"
     for g in range(3):
         assert model.task_heads.seg_proj[g].post_ln_mode is True
         assert model.task_heads.det_proj[g].post_ln_mode is True
@@ -280,7 +289,9 @@ def test_v10_nonlocal_peer_centering_suppression_and_causality(clip_bundle):
     cm, tok = clip_bundle
     arm_cfg = run_mod.parse_arm_model_kwargs("A5_full")
     arm_cfg["use_peer_centering"] = True
-    model = _build_v10_model(cm, tok, arm_cfg).eval()
+    model_v11 = _build_v10_model(cm, tok, arm_cfg).eval()
+    mean_cfg = dict(arm_cfg, peer_mode="mean", peer_excl_radius=6, peer_centering_weight=0.70)
+    model = _build_v10_model(cm, tok, mean_cfg).eval()
 
     side = 37
     n_tok = side * side
@@ -338,6 +349,31 @@ def test_v10_nonlocal_peer_centering_suppression_and_causality(clip_bundle):
     sink_one[0, 0] = True
     adj_sink_excl = model._apply_nonlocal_peer_centering(cos_with_sink.unsqueeze(0), u_img0.unsqueeze(0), sink_mask=sink_one)
     assert float((adj_sink_excl[0, 1:] - adj_b1_det[0, 1:]).abs().max().item()) < 0.05
+
+    # v11 q25_norm_gate: suppresses moderate normal contours while protecting extended 12x12 anomaly blobs
+    c_scale = torch.tensor(10.0)
+    c_bias = torch.tensor(0.30)  # threshold_centered=True -> sigmoid(scale * (q_peer - bias))
+    cos_mod = torch.zeros(n_tok, dtype=torch.float32)
+    u_mod = u_bg.view(1, 768).repeat(n_tok, 1)
+    mod_contour_idx = [r * side + c for r in range(side) for c in range(side) if r in (0, side - 1) or c in (0, side - 1)]
+    for idx in mod_contour_idx:
+        u_mod[idx] = u_contour
+        cos_mod[idx] = 0.15  # p = sigmoid(10*(0.15 - 0.30)) ~= 0.18 -> norm_gate ~= 0.82 (normal contour)
+    blob_indices = [r * side + c for r in range(12, 24) for c in range(12, 24)]  # contiguous 12x12 (> radius=10)
+    for idx in blob_indices:
+        u_mod[idx] = u_anom
+        cos_mod[idx] = 0.70  # p = sigmoid(10*(0.70 - 0.30)) ~= 0.98 -> norm_gate ~= 0.02 (true anomaly protected)
+    with torch.no_grad():
+        adj_q25 = model_v11._apply_nonlocal_peer_centering(
+            cos_mod.unsqueeze(0), u_mod.unsqueeze(0), calib_scale=c_scale, calib_bias=c_bias
+        )
+    assert torch.isfinite(adj_q25).all()
+    assert float(adj_q25[0, mod_contour_idx].mean().item()) < 0.10, "v11 q25_norm_gate failed to suppress normal contours"
+    assert float(adj_q25[0, blob_indices].mean().item()) > 0.65, "v11 q25_norm_gate self-subtracted contiguous 12x12 anomaly!"
+    adj_q25_all_sink = model_v11._apply_nonlocal_peer_centering(
+        cos_mod.unsqueeze(0), u_mod.unsqueeze(0), sink_mask=sink_mask_all, calib_scale=c_scale, calib_bias=c_bias
+    )
+    assert torch.allclose(adj_q25_all_sink, cos_mod.unsqueeze(0))
 
 
 def test_v10_include_grayscale_exact_achromatic():
@@ -413,8 +449,8 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
     torch.save(payload, ckpt_p)
     with patch("src.evaluate.load_frozen_clip", return_value=(cm, tok)):
         reloaded, _ = load_model_from_checkpoint(ckpt_p, target_dataset="MVTec", device="cpu")
-    assert reloaded.get_architecture_config()["arch_version"] == "v10-Balanced-PeerCLIP"
-    assert reloaded.use_peer_centering is True and reloaded.seg_nl_act == "tanh"
+    assert reloaded.get_architecture_config()["arch_version"] == "v11-NormalGated-PeerCLIP"
+    assert reloaded.use_peer_centering is True and reloaded.peer_mode == "q25_norm_gate" and reloaded.seg_nl_act == "tanh"
 
     x_t = torch.randn(1, 3, IMG_SIZE, IMG_SIZE)
     with torch.no_grad():
@@ -431,11 +467,12 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
         keep_schedule=arm_cfg["keep_schedule"], use_amp=True, amp_dtype="fp16",
         use_tta_distill=False, tta_start_epoch=11, use_hpa_dsr=False,
         use_inter_pmax=False, inter_pmax_lambda=0.25, lambda_text_anchor=0.20,
-        anchor_mode="epoch1", det_class_balance=True,
+        anchor_mode=arm_cfg["anchor_mode"], det_class_balance=True,
     )
     for bad_key, bad_val in (
         ("seg_nl_act", "leaky_relu"),
         ("use_peer_centering", False),
+        ("peer_mode", "mean"),
         ("peer_centering_weight", 0.25),
         ("peer_topk", 8),
         ("peer_excl_radius", 3),
@@ -449,16 +486,32 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
                 keep_schedule=arm_cfg["keep_schedule"], use_amp=True, amp_dtype="fp16",
                 use_tta_distill=False, tta_start_epoch=11, use_hpa_dsr=False,
                 use_inter_pmax=False, inter_pmax_lambda=0.25, lambda_text_anchor=0.20,
-                anchor_mode="epoch1", det_class_balance=True,
+                anchor_mode=arm_cfg["anchor_mode"], det_class_balance=True,
             )
 
-    # Backward compatibility: verify v9.2b checkpoint still loads strictly if present locally
+    # Backward compatibility: verify v9.2b & v10 checkpoints still load strictly if present locally
     v92b_ckpt = NEXTGEN_ROOT / "outputs" / "stage2_v9_2b_decoupled_dual_ortho" / "adapter_e12.pth"
     if v92b_ckpt.exists():
         with patch("src.evaluate.load_frozen_clip", return_value=(cm, tok)):
             m92b, _ = load_model_from_checkpoint(v92b_ckpt, target_dataset="BTAD", device="cpu")
         assert m92b.use_peer_centering is False
         assert m92b.seg_nl_act == "leaky_relu"
+
+    v10_zip = NEXTGEN_ROOT / "outputs_v10_dual_t4_kaggle.zip"
+    if v10_zip.exists():
+        import zipfile
+        with zipfile.ZipFile(v10_zip) as zf:
+            for member, exp_arch, exp_peer in (
+                ("v10_clean_core/checkpoints/A5_full_VisA_s0_g3/adapter_e12.pth", "v10-CleanCore", False),
+                ("v10_peer_centering/checkpoints/A5_full_VisA_s0_g3/adapter_e12.pth", "v10-Balanced-PeerCLIP", True),
+            ):
+                if member in zf.namelist():
+                    out_ckpt = tmp_path / Path(member).name.replace("adapter", exp_arch)
+                    out_ckpt.write_bytes(zf.read(member))
+                    with patch("src.evaluate.load_frozen_clip", return_value=(cm, tok)):
+                        m10, _ = load_model_from_checkpoint(out_ckpt, target_dataset="MVTec", device="cpu")
+                    assert m10.get_architecture_config()["arch_version"] == exp_arch
+                    assert m10.use_peer_centering is exp_peer and m10.peer_mode == "mean"
 
 
 def test_v10_three_step_real_visa_cpu_train(clip_bundle):
@@ -510,6 +563,7 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
                 bal_bce_fg_weight=arm_cfg["bal_bce_fg_weight"],
                 bal_bce_any_fg=arm_cfg["bal_bce_any_fg"],
                 lambda_stage_seg=arm_cfg["lambda_stage_seg"],
+                stage_seg_clean=arm_cfg["stage_seg_clean"],
                 lambda_stage_det=arm_cfg["lambda_stage_det"],
                 lambda_det_margin_cap=arm_cfg["lambda_det_margin_cap"],
                 det_margin_cap=arm_cfg["det_margin_cap"],
@@ -530,7 +584,18 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
             )
             assert not stats["skipped_nonfinite"]
             assert torch.isfinite(torch.tensor(stats["task_loss"]))
+            assert stats["loss_stage_seg"] > 0.0 and stats["loss_bal_bce"] == 0.0
             assert stats["max_effective_anchor_ratio"] <= 0.10 + 1e-6
+
+        det_head_grad = sum(
+            float(p.grad.detach().float().abs().sum().item())
+            for p in model.task_heads.det_proj.parameters() if p.grad is not None
+        )
+        det_calib_grad = sum(
+            float(p.grad.detach().float().abs().sum().item())
+            for p in model.det_logit_calib.parameters() if p.grad is not None
+        )
+        assert det_head_grad > 0.0 and det_calib_grad > 0.0
 
         for name, p in model.clipmodel.named_parameters():
             assert p.grad is None, f"Frozen CLIP parameter {name} received gradient!"
@@ -562,5 +627,6 @@ def test_v10_real_cli_one_step_with_tqdm(tmp_path: Path):
     resume_p = ckpt_dir / "resume_latest.pth"
     assert ckpt_e1.exists() and resume_p.exists()
     payload = torch.load(ckpt_e1, map_location="cpu", weights_only=True)
-    assert payload["arch_version"] == "v10-CleanCore"
+    assert payload["arch_version"] == "v11-CleanCore"
+    assert payload["stage_seg_clean"] is True
     assert payload["use_peer_centering"] is False

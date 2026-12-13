@@ -487,6 +487,7 @@ def load_model_from_checkpoint(
             )
         ),
         nl_gate_max=float(payload.get("nl_gate_max", 0.60)),
+        nl_gate_init=float(payload.get("nl_gate_init", -1.1)),
         gamma_w0_inits=gamma_w0_inits,
         seg_gamma_w0_inits=seg_gamma_w0_inits,
         det_gamma_w0_inits=det_gamma_w0_inits,
@@ -567,6 +568,7 @@ def load_model_from_checkpoint(
         peer_excl_radius=int(payload.get("peer_excl_radius", 6)),
         peer_sim_thresh=float(payload.get("peer_sim_thresh", 0.80)),
         peer_sim_temp=float(payload.get("peer_sim_temp", 0.05)),
+        peer_mode=str(payload.get("peer_mode", "mean")),
         propagate_merged_bg=bool(payload.get("propagate_merged_bg", True)),
         n_bg_clusters=int(payload.get("n_bg_clusters", DEFAULT_N_BG_CLUSTERS)),
         bg_cluster_mode=str(payload.get("bg_cluster_mode", DEFAULT_BG_CLUSTER_MODE)),

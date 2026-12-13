@@ -470,6 +470,7 @@ def train_one_step(
     hybrid_squared_fg_dice: bool = False,
     lambda_bal_bce: float = 0.0,
     lambda_stage_seg: float = 0.0,
+    stage_seg_clean: bool = False,
     lambda_stage_det: float = 0.0,
     use_logit_norm_cap: bool = False,
     logit_norm_cap_lambda: float = 0.15,
@@ -585,31 +586,46 @@ def train_one_step(
             else torch.zeros((), device=device, dtype=torch.float32)
         )
         if float(lambda_stage_seg) > 0.0 and "stage_seg_logits" in out:
-            st_seg_losses = [
-                0.5
-                * region_balanced_logit_bce_37(
-                    s_g,
-                    masks,
-                    fg_weight=float(bal_bce_fg_weight),
-                    use_any_fg=bool(bal_bce_any_fg),
-                )
-                + 0.5
-                * logit_calibrated_normal_peak_loss(
-                    s_g,
-                    masks,
-                    labels,
-                    norm_cap=float(logit_norm_cap_norm_cap),
-                    margin_cap=float(logit_norm_cap_margin_cap),
-                    norm_weight=float(logit_norm_cap_norm_weight),
-                    inter_margin=float(logit_norm_cap_inter_margin),
-                    zero_offset_peak=bool(logit_norm_cap_zero_offset),
-                    intra_auc_weight=0.0,
-                    pos_margin_cap=logit_norm_cap_pos_margin_cap,
-                    neg_margin_cap=logit_norm_cap_neg_margin_cap,
-                    bg_pos_weight=float(logit_norm_cap_bg_pos_weight),
-                )
-                for s_g in out["stage_seg_logits"]
-            ]
+            if stage_seg_clean:
+                st_seg_losses = [
+                    compute_segmentation_loss(
+                        F.softmax(
+                            F.interpolate(s_g.float(), size=masks.shape[-2:], mode="bilinear", align_corners=False),
+                            dim=1,
+                        ),
+                        masks,
+                        use_pos_only_dice=bool(use_pos_only_dice),
+                        use_squared_dice=bool(use_squared_dice),
+                        hybrid_squared_fg_dice=bool(hybrid_squared_fg_dice),
+                    )
+                    for s_g in out["stage_seg_logits"]
+                ]
+            else:
+                st_seg_losses = [
+                    0.5
+                    * region_balanced_logit_bce_37(
+                        s_g,
+                        masks,
+                        fg_weight=float(bal_bce_fg_weight),
+                        use_any_fg=bool(bal_bce_any_fg),
+                    )
+                    + 0.5
+                    * logit_calibrated_normal_peak_loss(
+                        s_g,
+                        masks,
+                        labels,
+                        norm_cap=float(logit_norm_cap_norm_cap),
+                        margin_cap=float(logit_norm_cap_margin_cap),
+                        norm_weight=float(logit_norm_cap_norm_weight),
+                        inter_margin=float(logit_norm_cap_inter_margin),
+                        zero_offset_peak=bool(logit_norm_cap_zero_offset),
+                        intra_auc_weight=0.0,
+                        pos_margin_cap=logit_norm_cap_pos_margin_cap,
+                        neg_margin_cap=logit_norm_cap_neg_margin_cap,
+                        bg_pos_weight=float(logit_norm_cap_bg_pos_weight),
+                    )
+                    for s_g in out["stage_seg_logits"]
+                ]
             loss_stage_seg = torch.stack(st_seg_losses, dim=0).mean()
         else:
             loss_stage_seg = torch.zeros((), device=device, dtype=torch.float32)
@@ -1211,6 +1227,8 @@ def validate_resume_contract(
         ("peer_excl_radius", int),
         ("peer_sim_thresh", float),
         ("peer_sim_temp", float),
+        ("nl_gate_init", float),
+        ("peer_mode", str),
     ):
         if opt_v92_field in arch_cfg and opt_v92_field in resume_payload:
             ckpt_v = resume_payload[opt_v92_field]
@@ -1269,6 +1287,7 @@ def main() -> int:
     parser.add_argument("--post_ln_head_mode", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--seg_stage2_post_ln", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--nl_gate_max", type=float, default=0.45)
+    parser.add_argument("--nl_gate_init", type=float, default=-1.1)
     parser.add_argument("--text_mode", type=str, default="internal_lora_softprompt", choices=["internal_lora_softprompt", "cached_stage_align"])
     parser.add_argument("--text_lora_rank", type=int, default=16)
     parser.add_argument("--text_adapt_weight", type=float, default=0.20)
@@ -1339,6 +1358,7 @@ def main() -> int:
     parser.add_argument("--peer_excl_radius", type=int, default=6)
     parser.add_argument("--peer_sim_thresh", type=float, default=0.80)
     parser.add_argument("--peer_sim_temp", type=float, default=0.05)
+    parser.add_argument("--peer_mode", type=str, default="mean", choices=["mean", "q25_norm_gate"])
     parser.add_argument("--det_label_smoothing", type=float, default=0.05)
     parser.add_argument("--det_class_balance", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--propagate_merged_bg", action=argparse.BooleanOptionalAction, default=True)
@@ -1367,6 +1387,7 @@ def main() -> int:
     parser.add_argument("--bal_bce_fg_weight", type=float, default=0.5)
     parser.add_argument("--bal_bce_any_fg", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--lambda_stage_seg", type=float, default=0.25)
+    parser.add_argument("--stage_seg_clean", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--lambda_stage_det", type=float, default=0.20)
     parser.add_argument("--lambda_det_margin_cap", type=float, default=0.0)
     parser.add_argument("--det_margin_cap", type=float, default=5.0)
@@ -1460,6 +1481,7 @@ def main() -> int:
         post_ln_head_mode=bool(args.post_ln_head_mode),
         seg_stage2_post_ln=bool(args.seg_stage2_post_ln),
         nl_gate_max=float(args.nl_gate_max),
+        nl_gate_init=float(args.nl_gate_init),
         text_mode=args.text_mode,
         text_lora_rank=args.text_lora_rank,
         text_adapt_weight=float(args.text_adapt_weight),
@@ -1528,6 +1550,7 @@ def main() -> int:
         peer_excl_radius=int(args.peer_excl_radius),
         peer_sim_thresh=float(args.peer_sim_thresh),
         peer_sim_temp=float(args.peer_sim_temp),
+        peer_mode=str(args.peer_mode),
         propagate_merged_bg=args.propagate_merged_bg,
         n_bg_clusters=args.n_bg_clusters,
         bg_cluster_mode=args.bg_cluster_mode,
@@ -1714,6 +1737,7 @@ def main() -> int:
                     hybrid_squared_fg_dice=bool(args.hybrid_squared_fg_dice),
                     lambda_bal_bce=float(args.lambda_bal_bce),
                     lambda_stage_seg=float(args.lambda_stage_seg),
+                    stage_seg_clean=bool(args.stage_seg_clean),
                     lambda_stage_det=float(args.lambda_stage_det),
                     use_logit_norm_cap=bool(args.use_logit_norm_cap),
                     logit_norm_cap_lambda=float(args.logit_norm_cap_lambda),
@@ -1843,6 +1867,7 @@ def main() -> int:
             "anchor_mode": str(args.anchor_mode),
             "anchor_keep_lora_b_zero": bool(args.anchor_keep_lora_b_zero),
             "anchor_calib": bool(args.anchor_calib),
+            "stage_seg_clean": bool(args.stage_seg_clean),
             "det_class_balance": bool(args.det_class_balance),
             "amp": bool(args.amp),
             "amp_dtype": str(args.amp_dtype),
