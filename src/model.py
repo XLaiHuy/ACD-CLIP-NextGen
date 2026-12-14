@@ -6,12 +6,14 @@ import contextlib
 import math
 from typing import Iterable, Mapping
 
+import copy
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from .config import (
+    native_bf16_supported,
     DEFAULT_BG_CLUSTER_MODE,
     DEFAULT_KEEP_RATIOS,
     DEFAULT_N_BG_CLUSTERS,
@@ -418,6 +420,11 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         self._peer_excl_mask_cache: dict[tuple[int, int, int, str], torch.Tensor] = {}
         if arch_version is not None:
             self.arch_version = str(arch_version)
+        elif self.n_groups == 2 and self.use_peer_centering and self.peer_mode == "q25_norm_gate":
+            self.arch_version = "v12-N2-PeerCLIP"
+        elif (self.n_groups == 2 and post_ln_head_mode and self.seg_nl_act == "tanh"
+              and self.det_nl_act == "tanh" and not self.det_tri_evidence):
+            self.arch_version = "v12-N2-CleanCore"
         elif self.use_peer_centering and self.peer_mode == "q25_norm_gate":
             self.arch_version = "v11-NormalGated-PeerCLIP"
         elif self.use_peer_centering:
@@ -939,6 +946,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             "det_topk": self.det_topk,
             "det_logit_scale": self.det_logit_scale,
             "head_rank": int(self.task_heads.seg_proj[0].rank),
+            "head_nl_alpha": float(self.task_heads.seg_proj[0].alpha_nl),
             "head_nl_rank": int(self.task_heads.seg_proj[0].rank_nl),
             "det_nl_rank": int(self.task_heads.det_proj[0].rank_nl),
             "det_nl_alpha": float(self.task_heads.det_proj[0].alpha_nl),
@@ -1345,8 +1353,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         use_cuda_bf16 = (
             images.device.type == "cuda"
             and (not torch.is_autocast_enabled())
-            and torch.cuda.get_device_capability(images.device)[0] >= 8
-            and torch.cuda.is_bf16_supported()
+            and native_bf16_supported(images.device)
         )
         def _bf16_ctx():
             return (
@@ -1999,6 +2006,14 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             return torch.stack([-0.5 * margin, 0.5 * margin], dim=-1)
         return torch.matmul(10.0 * seg_tok.float(), fused_text.float())
 
+    def decode_seg_logits_with_mode(self, stage_seg_logits, *, decoder_mode: str, test_mode: bool = True):
+        # The decoder configuration is scalar. Share its weights without changing the live mode.
+        decoder = copy.copy(self.decoder)
+        if decoder_mode not in decoder.VALID_MODES:
+            raise ValueError(f"Unsupported decoder mode {decoder_mode!r}")
+        decoder.decoder_mode = decoder_mode
+        return decoder(stage_seg_logits, img_size=self.img_size, test_mode=test_mode, return_probs=not test_mode)
+
     def forward_predict(
         self,
         images: torch.Tensor,
@@ -2009,6 +2024,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         force_dense: bool = False,
         return_aux: bool = False,
         precomputed_t0_batch: torch.Tensor | None = None,
+        extra_decoder_modes: tuple[str, ...] | None = None,
     ):
         """End-to-end forward with 0 per-image eval Text Encoder calls and batched train internal TextLoRA+SoftPrompt."""
         device = images.device
@@ -2243,6 +2259,13 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
 
         if not return_aux:
             if test_mode:
+                if extra_decoder_modes:
+                    extra = {
+                        mode: seg_out if mode == self.decoder.decoder_mode else
+                        self.decode_seg_logits_with_mode(stage_seg_logits, decoder_mode=mode)
+                        for mode in extra_decoder_modes
+                    }
+                    return seg_out, det_probs[:, 1], extra
                 return seg_out, det_probs[:, 1]
             return seg_out, det_logits
 

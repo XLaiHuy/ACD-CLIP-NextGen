@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
+from contextlib import ExitStack, closing
+import gc
 import json
 import shutil
 import sys
@@ -24,6 +27,7 @@ if str(NEXTGEN_ROOT) not in sys.path:
 
 from src.clip_backbone import load_frozen_clip
 from src.config import (
+    configure_cuda_precision, native_bf16_supported,
     CLIP_SHA256,
     DEFAULT_BG_CLUSTER_MODE,
     DEFAULT_KEEP_RATIOS,
@@ -55,6 +59,49 @@ from src.model import SparseSubProtoCoPSACDCLIP
 from src.train import CHECKPOINT_SCHEMA_VERSION
 
 
+INDUSTRIAL_EVAL_DATASETS = frozenset({"MVTec", "VisA", "BTAD", "MPDD", "RSDD"})
+AGNOSTIC = "stationary_multiscale"
+
+
+def resolve_eval_decoder_mode(target_dataset: str, eval_decoder_mode: str, ckpt_decoder_mode: str) -> str:
+    if eval_decoder_mode == "ckpt":
+        return str(ckpt_decoder_mode)
+    if eval_decoder_mode == "domain_acd":
+        return "fixed_7x7" if target_dataset in INDUSTRIAL_EVAL_DATASETS else "fixed_9x9"
+    return str(eval_decoder_mode)
+
+
+def apply_eval_overrides(model, target_dataset, *, eval_decoder_mode="ckpt",
+                         override_peer_centering=None, override_peer_mode=None) -> dict:
+    if not hasattr(model, "_checkpoint_decoder_mode"):
+        model._checkpoint_decoder_mode = model.decoder.decoder_mode
+    mode = resolve_eval_decoder_mode(target_dataset, eval_decoder_mode, model._checkpoint_decoder_mode)
+    if mode not in model.decoder.VALID_MODES or override_peer_mode not in (None, "mean", "q25_norm_gate"):
+        raise ValueError("Invalid decoder or peer override")
+    model.decoder_mode = model.decoder.decoder_mode = mode
+    if override_peer_centering is not None:
+        model.use_peer_centering = override_peer_centering
+    if override_peer_mode is not None:
+        model.peer_mode = override_peer_mode
+    return {"decoder_mode": mode, "use_peer_centering": model.use_peer_centering, "peer_mode": model.peer_mode}
+
+
+def add_eval_overrides(parser):
+    parser.add_argument("--eval_decoder_mode", default="ckpt",
+                        choices=["ckpt", "domain_acd", AGNOSTIC, "fixed_7x7", "fixed_9x9"])
+    parser.add_argument("--also_eval_domain_agnostic", action="store_true")
+    parser.add_argument("--override_peer_centering", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--override_peer_mode", choices=["mean", "q25_norm_gate"])
+
+
+def brain_metric_passes(free_gib, dual, holdout=False):
+    # Two exclusion cohorts each add binary and PRO spools. Reserve conservatively.
+    copies = 3 if holdout else 1
+    if free_gib < 17.5 * copies:
+        raise OSError(f"Brain needs at least {17.5 * copies} GiB scratch, found {free_gib:.2f} GiB")
+    return 2 if dual and free_gib < 36 * copies else 1
+
+
 @torch.no_grad()
 def evaluate_dataset(
     model: SparseSubProtoCoPSACDCLIP,
@@ -72,6 +119,10 @@ def evaluate_dataset(
     amp: bool = False,
     amp_dtype: str = "fp16",
     skip_holdout_cohorts: bool = False,
+    eval_decoder_mode: str | None = None,
+    also_eval_domain_agnostic: bool = False,
+    override_peer_centering: bool | None = None,
+    override_peer_mode: str | None = None,
 ) -> dict:
     """Evaluate frozen model in exact disk-spooled mode (metric_thresholds=None, pixel_stride=1).
 
@@ -88,21 +139,122 @@ def evaluate_dataset(
     assert_no_source_target_leakage(source_dataset, target_dataset)
 
     device = next(model.parameters()).device
+    configure_cuda_precision(device)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     model.eval()
+    if eval_decoder_mode is not None or override_peer_centering is not None or override_peer_mode is not None:
+        apply_eval_overrides(model, target_dataset, eval_decoder_mode=eval_decoder_mode or "ckpt",
+                             override_peer_centering=override_peer_centering, override_peer_mode=override_peer_mode)
     if keep_ratios is not None:
-        model.set_keep_ratios(keep_ratios[0], keep_ratios[1])
+        model.set_keep_ratios(*keep_ratios)
+    scratch = Path(spool_root or tempfile.gettempdir())
+    scratch.mkdir(parents=True, exist_ok=True)
+    dual = also_eval_domain_agnostic
+    passes = 1
+    if target_dataset == "Brain":
+        passes = brain_metric_passes(shutil.disk_usage(scratch).free / 2**30, dual, not skip_holdout_cohorts)
     model.precache_dataset_prototypes(target_dataset, device, CLASS_NAMES[target_dataset])
+    eff_dtype = torch.bfloat16 if amp and amp_dtype == "bf16" and native_bf16_supported(device) else torch.float16
+    primary = getattr(getattr(model, "decoder", None), "decoder_mode", "ckpt")
+    paths = [save_predictions_path]
+    if dual:
+        path = save_predictions_path
+        paths.append(None if path is None else path.with_name(path.stem + "_domain_agnostic.npz"))
 
-    own_spool = spool_root is None
-    work_spool = Path(tempfile.mkdtemp(prefix=f"eval_{target_dataset}_")) if own_spool else Path(spool_root)
-    work_spool.mkdir(parents=True, exist_ok=True)
+    # With limited scratch, keep Brain's second maps and binary masks in host
+    # memory (~4.65 GiB). Replay only the metric stream after freeing the first spool.
+    deferred = deque()
 
+    def run_pass(indices):
+        with ExitStack() as stack:
+            sinks = []
+            for index in indices:
+                directory = stack.enter_context(tempfile.TemporaryDirectory(dir=scratch, prefix="eval_"))
+                sink = stack.enter_context(closing(_metric_stream(
+                    target_dataset, source_dataset, score_rule, paths[index], Path(directory), skip_holdout_cohorts
+                )))
+                next(sink)
+                sinks.append(sink)
+            if indices == [1]:
+                while deferred:
+                    sinks[0].send(deferred.popleft())
+                return [sinks[0].send(None)]
+            deferred.clear()
+            for cls_name, ds in iter_test_datasets_by_class(target_dataset, img_size=model.img_size):
+                if passes == 2:
+                    deferred.append(cls_name)
+                for sink in sinks:
+                    sink.send(cls_name)
+                loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=int(num_workers),
+                                    pin_memory=device.type == "cuda")
+                batches = tqdm(loader, desc=f"[Eval {target_dataset}:{cls_name}]", mininterval=3.0,
+                               dynamic_ncols=True, file=sys.stdout, leave=False) if tqdm else loader
+                try:
+                    for batch in batches:
+                        images = batch["image"].to(device, non_blocking=device.type == "cuda")
+                        with torch.amp.autocast(device_type=device.type, dtype=eff_dtype,
+                                                enabled=amp and device.type == "cuda"):
+                            names = list(batch["class_name"])
+                            if dual:
+                                outputs = model.forward_predict(
+                                    images, dataset_name=target_dataset, class_names=names,
+                                    test_mode=True, force_dense=False, extra_decoder_modes=(AGNOSTIC,),
+                                )
+                            else:
+                                outputs = model.forward_predict(
+                                    images, dataset_name=target_dataset, class_names=names,
+                                    test_mode=True, force_dense=False,
+                                )
+                        for i, sink in enumerate(sinks):
+                            sink.send((batch, outputs[0] if i == 0 else outputs[2][AGNOSTIC], outputs[1]))
+                        if passes == 2:
+                            metadata = {"file_name": batch["file_name"], "label": batch["label"].clone(),
+                                        "mask": batch["mask"] > 0}
+                            deferred.append((metadata, outputs[2][AGNOSTIC].cpu(), outputs[1].cpu()))
+                        del outputs, images
+                finally:
+                    if tqdm:
+                        batches.close()
+                for sink in sinks:
+                    sink.send(None)
+                if passes == 2:
+                    deferred.append(None)
+            return [sink.send(None) for sink in sinks]
+
+    results = []
+    for indices in ([[0], [1]] if passes == 2 else [list(range(len(paths)))]):
+        while True:
+            try:
+                completed = run_pass(indices)
+                for item in completed:
+                    item["eval_batch_size"] = batch_size
+                results.extend(completed)
+                break
+            except torch.cuda.OutOfMemoryError:
+                if device.type != "cuda" or batch_size <= 8 or indices == [1]:
+                    raise
+                batch_size = 16 if batch_size > 16 else 8
+                print(f"Retrying {target_dataset} with eval batch size {batch_size}", file=sys.stderr)
+            gc.collect()
+            torch.cuda.empty_cache()
+    for index, result in enumerate(results):
+        if device.type == "cuda":
+            result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            result["peak_reserved_bytes"] = torch.cuda.max_memory_reserved(device)
+        result.update(decoder_mode=AGNOSTIC if index else primary,
+                      eval_passes=1, metric_passes=passes, use_peer_centering=getattr(model, "use_peer_centering", False),
+                      peer_mode=getattr(model, "peer_mode", None))
+    if dual:
+        results[0]["domain_agnostic"] = results[1]
+    return results[0]
+
+
+def _metric_stream(target_dataset, source_dataset, score_rule, save_predictions_path, work_spool, skip_holdout_cohorts):
+    """Receive class names and batches, each terminated by None. One independent spool per decoder."""
     exploratory_set, cluster_or_nd_set = compute_exploratory_exclusion_sets(target_dataset)
-    has_holdout = (not bool(skip_holdout_cohorts)) and (len(exploratory_set) > 0)
+    has_holdout = not skip_holdout_cohorts and bool(exploratory_set)
     single_class = len(CLASS_NAMES[target_dataset]) == 1
-    eff_amp = bool(amp and device.type == "cuda")
-    eff_amp_dtype = torch.bfloat16 if str(amp_dtype) == "bf16" else torch.float16
-
     pooled_bin = ExactBinaryAccumulator(work_spool / "pooled_bin")
     pooled_pro = StreamingPROAccumulator(work_spool / "pooled_pro")
     img_excl_bin = ExactBinaryAccumulator(work_spool / "img_excl_bin", allow_undefined=True) if has_holdout else None
@@ -125,107 +277,70 @@ def evaluate_dataset(
 
     t0 = time.perf_counter()
     try:
-        for cls_name, ds in iter_test_datasets_by_class(target_dataset, img_size=model.img_size):
+        while (cls_name := (yield)) is not None:
             cls_bin = pooled_bin if single_class else ExactBinaryAccumulator(work_spool / f"cls_{cls_name}_bin")
             cls_pro = pooled_pro if single_class else StreamingPROAccumulator(work_spool / f"cls_{cls_name}_pro")
             cls_labels: list[int] = []
             cls_scores: list[float] = []
             try:
-                loader = DataLoader(
-                    ds,
-                    batch_size=batch_size,
-                    shuffle=False,
-                    num_workers=int(num_workers),
-                    pin_memory=(device.type == "cuda"),
-                )
-                pbar = (
-                    tqdm(
-                        loader,
-                        total=len(loader),
-                        desc=f"[Eval {target_dataset}:{cls_name}]",
-                        mininterval=3.0,
-                        dynamic_ncols=True,
-                        file=sys.stdout,
-                        leave=False,
-                    )
-                    if tqdm is not None
-                    else None
-                )
-                try:
-                    for batch in (pbar if pbar is not None else loader):
-                        images = batch["image"].to(device)
-                        with torch.no_grad(), torch.amp.autocast(
-                            device_type=device.type,
-                            dtype=eff_amp_dtype,
-                            enabled=eff_amp,
-                        ):
-                            seg_map, det_prob = model.forward_predict(
-                                images,
-                                dataset_name=target_dataset,
-                                class_names=list(batch["class_name"]),
-                                test_mode=True,
-                                force_dense=False,
+                while (record := (yield)) is not None:
+                    batch, seg_map, det_prob = record
+                    seg_np = seg_map.detach().float().cpu().numpy().astype(np.float32)
+                    mask_np = (batch["mask"][:, 0].numpy() > 0).astype(np.uint8)
+                    lbl_np = batch["label"].numpy().astype(np.uint8)
+                    det_np = det_prob.detach().float().cpu().numpy().astype(np.float32)
+                    pmax_np = seg_np.reshape(seg_np.shape[0], -1).max(axis=1)
+                    if score_rule == "hybrid":
+                        img_scores_batch = 0.5 * det_np + 0.5 * pmax_np
+                    elif score_rule == "industrial":
+                        img_scores_batch = 0.9 * det_np + 0.1 * pmax_np
+                    else:
+                        img_scores_batch = det_np
+
+                    pooled_bin.update(seg_np, mask_np)
+                    pooled_pro.update(seg_np, mask_np)
+                    if not single_class:
+                        cls_bin.update(seg_np, mask_np)
+                        cls_pro.update(seg_np, mask_np)
+
+                    fnames = list(batch["file_name"])
+                    for b_i in range(seg_np.shape[0]):
+                        fn = fnames[b_i]
+                        is_exp = fn in exploratory_set
+                        is_cl_exp = fn in cluster_or_nd_set
+                        if has_holdout:
+                            if not is_exp:
+                                img_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                                img_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                            if not is_cl_exp:
+                                clust_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+                                clust_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
+
+                        y_i = int(lbl_np[b_i])
+                        sc_i = float(img_scores_batch[b_i])
+                        cls_labels.append(y_i)
+                        cls_scores.append(sc_i)
+                        all_labels.append(y_i)
+                        all_cls_scores.append(float(det_np[b_i]))
+                        all_max_scores.append(float(pmax_np[b_i]))
+                        all_image_ids.append(fn)
+                        all_classes.append(cls_name)
+                        all_clusters.append(extract_cluster_id(target_dataset, fn, cls_name))
+                        all_is_exploratory.append(is_exp)
+                        all_is_cluster_or_nd.append(is_cl_exp)
+
+                        m_i = mask_np[b_i]
+                        ph_i, nh_i = compute_pixel_score_histograms(seg_np[b_i], m_i)
+                        all_pos_hists.append(ph_i)
+                        all_neg_hists.append(nh_i)
+                        pos_sum = int(m_i.sum())
+                        if 0 < pos_sum < m_i.size:
+                            px_ap_i = compute_exact_ap(
+                                seg_np[b_i], m_i, metric_thresholds=None, pixel_stride=1
                             )
-                        seg_np = seg_map.detach().float().cpu().numpy().astype(np.float32)
-                        mask_np = (batch["mask"][:, 0].numpy() > 0).astype(np.uint8)
-                        lbl_np = batch["label"].numpy().astype(np.uint8)
-                        det_np = det_prob.detach().float().cpu().numpy().astype(np.float32)
-                        pmax_np = seg_np.reshape(seg_np.shape[0], -1).max(axis=1)
-                        if score_rule == "hybrid":
-                            img_scores_batch = 0.5 * det_np + 0.5 * pmax_np
-                        elif score_rule == "industrial":
-                            img_scores_batch = 0.9 * det_np + 0.1 * pmax_np
+                            all_img_ap.append(float(px_ap_i * 100.0))
                         else:
-                            img_scores_batch = det_np
-
-                        pooled_bin.update(seg_np, mask_np)
-                        pooled_pro.update(seg_np, mask_np)
-                        if not single_class:
-                            cls_bin.update(seg_np, mask_np)
-                            cls_pro.update(seg_np, mask_np)
-
-                        fnames = list(batch["file_name"])
-                        for b_i in range(seg_np.shape[0]):
-                            fn = fnames[b_i]
-                            is_exp = fn in exploratory_set
-                            is_cl_exp = fn in cluster_or_nd_set
-                            if has_holdout:
-                                if not is_exp:
-                                    img_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                                    img_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                                if not is_cl_exp:
-                                    clust_excl_bin.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-                                    clust_excl_pro.update(seg_np[b_i:b_i + 1], mask_np[b_i:b_i + 1])
-
-                            y_i = int(lbl_np[b_i])
-                            sc_i = float(img_scores_batch[b_i])
-                            cls_labels.append(y_i)
-                            cls_scores.append(sc_i)
-                            all_labels.append(y_i)
-                            all_cls_scores.append(float(det_np[b_i]))
-                            all_max_scores.append(float(pmax_np[b_i]))
-                            all_image_ids.append(fn)
-                            all_classes.append(cls_name)
-                            all_clusters.append(extract_cluster_id(target_dataset, fn, cls_name))
-                            all_is_exploratory.append(is_exp)
-                            all_is_cluster_or_nd.append(is_cl_exp)
-
-                            m_i = mask_np[b_i]
-                            ph_i, nh_i = compute_pixel_score_histograms(seg_np[b_i], m_i)
-                            all_pos_hists.append(ph_i)
-                            all_neg_hists.append(nh_i)
-                            pos_sum = int(m_i.sum())
-                            if 0 < pos_sum < m_i.size:
-                                px_ap_i = compute_exact_ap(
-                                    seg_np[b_i], m_i, metric_thresholds=None, pixel_stride=1
-                                )
-                                all_img_ap.append(float(px_ap_i * 100.0))
-                            else:
-                                all_img_ap.append(float("nan"))
-                finally:
-                    if pbar is not None:
-                        pbar.close()
-
+                            all_img_ap.append(float("nan"))
                 c_auc, c_ap = cls_bin.compute()
                 c_pro = cls_pro.compute()
                 cls_lbl_arr = np.asarray(cls_labels, dtype=np.uint8)
@@ -335,7 +450,7 @@ def evaluate_dataset(
                 is_cluster_or_neardup_exploratory=np.asarray(all_is_cluster_or_nd, dtype=bool),
             )
 
-        return {
+        yield {
             "target_dataset": target_dataset,
             "source_dataset": source_dataset,
             "evaluator_mode": "benchmark_exact",
@@ -380,8 +495,7 @@ def evaluate_dataset(
             clust_excl_bin.cleanup()
         if clust_excl_pro is not None:
             clust_excl_pro.cleanup()
-        if own_spool and work_spool.exists():
-            shutil.rmtree(work_spool, ignore_errors=True)
+
 
 
 def load_model_from_checkpoint(
@@ -469,6 +583,7 @@ def load_model_from_checkpoint(
         dw_use_bias=bool(payload.get("dw_use_bias", True)),
         dw_use_id=bool(payload.get("dw_use_id", True)),
         head_rank=int(payload.get("head_rank", 32)),
+        head_nl_alpha=float(payload.get("head_nl_alpha", payload.get("head_nl_rank", 128))),
         head_nl_rank=int(payload.get("head_nl_rank", 128)),
         det_nl_rank=int(payload.get("det_nl_rank", 64)),
         det_nl_alpha=float(payload.get("det_nl_alpha", payload.get("det_nl_rank", 64))),
@@ -608,6 +723,7 @@ def main() -> int:
     parser.add_argument("--amp", action="store_true")
     parser.add_argument("--amp_dtype", type=str, default="fp16", choices=["fp16", "bf16"])
     parser.add_argument("--skip_holdout_cohorts", action="store_true")
+    add_eval_overrides(parser)
     args = parser.parse_args()
 
     seed_everything(args.seed, NUM_THREADS)
@@ -630,6 +746,10 @@ def main() -> int:
         amp=bool(args.amp),
         amp_dtype=str(args.amp_dtype),
         skip_holdout_cohorts=bool(args.skip_holdout_cohorts),
+        eval_decoder_mode=args.eval_decoder_mode,
+        also_eval_domain_agnostic=args.also_eval_domain_agnostic,
+        override_peer_centering=args.override_peer_centering,
+        override_peer_mode=args.override_peer_mode,
     )
     print(json.dumps(res, indent=2))
     return 0

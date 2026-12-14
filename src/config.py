@@ -145,3 +145,20 @@ def seed_everything(seed: int = PRIMARY_SEED, num_threads: int = NUM_THREADS) ->
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
+
+
+def native_bf16_supported(device: torch.device | str | None = None) -> bool:
+    dev = torch.device("cuda" if device is None else device)
+    if dev.type != "cuda" or not torch.cuda.is_available() or torch.cuda.get_device_capability(dev)[0] < 8:
+        return False
+    if dev.index is None or dev.index == torch.cuda.current_device():
+        return torch.cuda.is_bf16_supported()
+    with torch.cuda.device(dev):
+        return torch.cuda.is_bf16_supported()
+
+
+def configure_cuda_precision(device: torch.device) -> None:
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True

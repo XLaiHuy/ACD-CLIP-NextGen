@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import torch
+from ..config import native_bf16_supported
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
@@ -241,11 +242,7 @@ class InternalTextAdapter(nn.Module):
                 and getattr(clip_model.transformer, "grad_checkpointing", False)
                 and not torch.jit.is_scripting()
             )
-            use_cuda_bf16 = (
-                x_emb.device.type == "cuda"
-                and torch.cuda.get_device_capability(x_emb.device)[0] >= 8
-                and torch.cuda.is_bf16_supported()
-            )
+            use_cuda_bf16 = native_bf16_supported(x_emb.device)
             for i in range(total_layers):
                 resblock = clip_model.transformer.resblocks[i]
                 with torch.amp.autocast(device_type=x_emb.device.type, dtype=torch.bfloat16, enabled=use_cuda_bf16):

@@ -28,6 +28,7 @@ if str(NEXTGEN_ROOT) not in sys.path:
 
 from src.clip_backbone import load_frozen_clip
 from src.config import (
+    native_bf16_supported, configure_cuda_precision,
     CLIP_SHA256,
     CROSS_INDUSTRIAL_DEV,
     DEFAULT_BG_CLUSTER_MODE,
@@ -496,9 +497,9 @@ def train_one_step(
     if not model.training:
         model.train()
     device = next(model.parameters()).device
-    images = batch["image"].to(device)
-    masks = batch["mask"].to(device)
-    labels = batch["label"].to(device).long()
+    images = batch["image"].to(device, non_blocking=(device.type == "cuda"))
+    masks = batch["mask"].to(device, non_blocking=(device.type == "cuda"))
+    labels = batch["label"].to(device, non_blocking=(device.type == "cuda")).long()
     class_names = list(batch["class_name"])
 
     optimizer.zero_grad(set_to_none=True)
@@ -865,6 +866,11 @@ def train_one_step(
 
     return {
         "skipped_nonfinite": False,
+        "calibration_grad_norms": {
+            name: param.grad.detach().float().norm()
+            for name, param in named_trainable
+            if name.startswith(("seg_logit_calib.", "det_logit_calib.")) and param.grad is not None
+        },
         "loss_seg": float(loss_seg.item()),
         "loss_det": float(loss_det.item()),
         "loss_hpa": float(loss_hpa.item()),
@@ -1213,6 +1219,7 @@ def validate_resume_contract(
         ("det_calib_threshold_centered", bool),
         ("det_tri_evidence", bool),
         ("head_nl_dropout", float),
+        ("head_nl_alpha", float),
         ("det_nl_alpha", float),
         ("seg_calib_min_scale", float),
         ("det_calib_min_scale", float),
@@ -1268,6 +1275,8 @@ def main() -> int:
     parser.add_argument("--dw_use_silu", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--dw_use_bias", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--dw_use_id", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--head_nl_rank", type=int, default=128)
+    parser.add_argument("--head_nl_alpha", type=float, default=128.0)
     parser.add_argument("--head_nl_negative_slope", type=float, default=0.1)
     parser.add_argument("--det_nl_rank", type=int, default=64)
     parser.add_argument("--det_nl_alpha", type=float, default=64.0)
@@ -1278,10 +1287,10 @@ def main() -> int:
     parser.add_argument("--smooth_head_gamma_w0", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--stage_ln_clip_last_only", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--gamma_w0_inits", type=str, default=None)
-    parser.add_argument("--seg_gamma_w0_inits", type=str, default="0.05,0.05,0.50")
-    parser.add_argument("--det_gamma_w0_inits", type=str, default="0.05,0.05,0.35")
-    parser.add_argument("--seg_gamma_w0_mins", type=str, default="0.0,0.0,0.25")
-    parser.add_argument("--det_gamma_w0_mins", type=str, default="0.0,0.0,0.25")
+    parser.add_argument("--seg_gamma_w0_inits", type=str, default=None)
+    parser.add_argument("--det_gamma_w0_inits", type=str, default=None)
+    parser.add_argument("--seg_gamma_w0_mins", type=str, default=None)
+    parser.add_argument("--det_gamma_w0_mins", type=str, default=None)
     parser.add_argument("--seg_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--det_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--post_ln_head_mode", action=argparse.BooleanOptionalAction, default=False)
@@ -1423,6 +1432,9 @@ def main() -> int:
 
     seed_everything(args.seed, NUM_THREADS)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    configure_cuda_precision(device)
+    if device.type == "cuda" and args.amp_dtype == "bf16" and not native_bf16_supported(device):
+        args.amp_dtype = "fp16"
     clip_model, tokenize = load_frozen_clip(img_size=IMG_SIZE, device=device)
     if args.grad_checkpointing:
         clip_model.set_grad_checkpointing(True)
@@ -1430,10 +1442,10 @@ def main() -> int:
     pruning_layers = _parse_pruning_layers(args.pruning_layers)
     keep_eval = _parse_keep_ratios(args.keep_ratios_eval)
     gamma_w0_inits = _parse_gamma_w0_inits(args.gamma_w0_inits)
-    seg_gamma_w0_inits = _parse_gamma_w0_inits(args.seg_gamma_w0_inits)
-    det_gamma_w0_inits = _parse_gamma_w0_inits(args.det_gamma_w0_inits)
-    seg_gamma_w0_mins = _parse_gamma_w0_inits(args.seg_gamma_w0_mins)
-    det_gamma_w0_mins = _parse_gamma_w0_inits(args.det_gamma_w0_mins)
+    seg_gamma_w0_inits = _parse_gamma_w0_inits(args.seg_gamma_w0_inits) or (0.05,) * (args.n_groups - 1) + (0.50,)
+    det_gamma_w0_inits = _parse_gamma_w0_inits(args.det_gamma_w0_inits) or (0.05,) * (args.n_groups - 1) + (0.35,)
+    seg_gamma_w0_mins = _parse_gamma_w0_inits(args.seg_gamma_w0_mins) or (0.0,) * (args.n_groups - 1) + (0.25,)
+    det_gamma_w0_mins = _parse_gamma_w0_inits(args.det_gamma_w0_mins) or (0.0,) * (args.n_groups - 1) + (0.25,)
     seg_gamma_w0_maxs = _parse_gamma_w0_inits(args.seg_gamma_w0_maxs)
     det_gamma_w0_maxs = _parse_gamma_w0_inits(args.det_gamma_w0_maxs)
     seg_calib_init_bias = _parse_scalar_or_tuple_float(args.seg_calib_init_bias)
@@ -1464,6 +1476,8 @@ def main() -> int:
         dw_use_id=bool(args.dw_use_id),
         det_nl_rank=int(args.det_nl_rank),
         det_nl_alpha=float(args.det_nl_alpha),
+        head_nl_rank=args.head_nl_rank,
+        head_nl_alpha=args.head_nl_alpha,
         head_nl_negative_slope=float(args.head_nl_negative_slope),
         seg_nl_act=str(args.seg_nl_act),
         det_nl_act=str(args.det_nl_act),
@@ -1564,7 +1578,9 @@ def main() -> int:
         det_logit_scale=float(args.det_logit_scale),
     ).to(device)
 
-    model.precache_dataset_prototypes(args.dataset, device)
+    # Internal training recomputes adapted prototypes per batch and caches frozen ones on demand.
+    if model.text_mode != "internal_lora_softprompt":
+        model.precache_dataset_prototypes(args.dataset, device)
 
     anchor = ZeroOriginFamilySafeAnchor(model, rho=0.10)
     optimizer = build_optimizer(
@@ -1657,6 +1673,8 @@ def main() -> int:
     args.save_path.mkdir(parents=True, exist_ok=True)
     for epoch in range(start_epoch, args.epochs + 1):
         model.train()
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
         r1, r2 = resolve_epoch_keep_ratios(
             epoch,
             keep_schedule=args.keep_schedule,
@@ -1831,6 +1849,20 @@ def main() -> int:
             "anchor_active": bool(use_anchor_now),
             "anchor_origin_epoch": int(anchor.origin_epoch),
             "anchor_family_effective_ratios": fam_eff_ratios,
+            "calibration": {
+                name: {
+                    "scale_bias_by_stage": [
+                        [float(v.detach()) for v in calib.scale_and_bias(i)] for i in range(model.n_groups)
+                    ],
+                    "mean_grad_norm": {
+                        key: float(torch.stack([step["calibration_grad_norms"][key] for step in step_stats]).mean())
+                        for key in step_stats[0]["calibration_grad_norms"] if key.startswith(name + ".")
+                    },
+                    "anchor_ratio": fam_eff_ratios.get(name, 0.0),
+                }
+                for name in ("seg_logit_calib", "det_logit_calib")
+                if (calib := getattr(model, name)) is not None
+            },
             "tta_active": tta_active,
             "non_finite_skips": non_finite_skips,
             "elapsed_sec": elapsed,
@@ -1844,6 +1876,9 @@ def main() -> int:
             "mean_loss_stage_seg": sum(s.get("loss_stage_seg", 0.0) for s in step_stats) / len(step_stats),
             "mean_loss_stage_det": sum(s.get("loss_stage_det", 0.0) for s in step_stats) / len(step_stats),
         }
+        if device.type == "cuda":
+            row["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            row["peak_reserved_bytes"] = torch.cuda.max_memory_reserved(device)
         history.append(row)
 
         arch_cfg = model.get_architecture_config()

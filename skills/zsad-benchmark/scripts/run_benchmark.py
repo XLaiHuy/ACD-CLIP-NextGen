@@ -27,6 +27,7 @@ if str(NEXTGEN_ROOT) not in sys.path:
 
 from src.clip_backbone import load_frozen_clip
 from src.config import (
+    native_bf16_supported, configure_cuda_precision,
     CLIP_CKPT_PATH,
     CLIP_SHA256,
     CROSS_INDUSTRIAL_DEV,
@@ -55,7 +56,7 @@ from src.data import (
     iter_test_datasets_by_class,
     load_manifest,
 )
-from src.evaluate import evaluate_dataset, load_model_from_checkpoint
+from src.evaluate import add_eval_overrides, evaluate_dataset, load_model_from_checkpoint
 from src.metrics import (
     ExactBinaryAccumulator,
     StreamingPROAccumulator,
@@ -476,6 +477,149 @@ _V11_BALANCED_FLAGS = [
     "--keep_ratios_eval", "1.0,1.0",
 ]
 
+_V12_N2_BALANCED_FLAGS = [
+    "--text_mode", "internal_lora_softprompt",
+    "--no-use_vv_seg",
+    "--vv_mode", "hybrid19",
+    "--image_levels", "12,24",
+    "--text_levels", "6,12",
+    "--no-use_tta_distill",
+    "--no-blur_in_train",
+    "--no-train_blur_fine_only",
+    "--no-prob_space_smoothing",
+    "--no-decoder_bounded_gates",
+    "--decoder_mode", "stationary_multiscale",
+    "--decoder_mid_kernel", "7",
+    "--decoder_mid_sigma", "1.15",
+    "--dw_lora_rank", "32",
+    "--dw_lora_alpha", "1.0",
+    "--dw_trust_mu", "2.5",
+    "--dw_max_w", "0.25",
+    "--smooth_dw_gate",
+    "--no-dw_use_silu",
+    "--no-dw_use_bias",
+    "--no-dw_use_id",
+    "--head_nl_rank", "256",
+    "--head_nl_alpha", "256.0",
+    "--det_nl_rank", "256",
+    "--det_nl_alpha", "256.0",
+    "--head_nl_negative_slope", "0.1",
+    "--seg_nl_act", "tanh",
+    "--det_nl_act", "tanh",
+    "--head_nl_dropout", "0.0",
+    "--zero_head_ln_bias",
+    "--smooth_head_gamma_w0",
+    "--no-stage_ln_clip_last_only",
+    "--post_ln_head_mode",
+    "--no-seg_stage2_post_ln",
+    "--nl_gate_max", "0.35",
+    "--nl_gate_init", "-1.1",
+    "--seg_gamma_w0_inits", "0.65,0.80",
+    "--det_gamma_w0_inits", "0.65,0.80",
+    "--seg_gamma_w0_mins", "0.55,0.65",
+    "--det_gamma_w0_mins", "0.55,0.65",
+    "--seg_gamma_w0_maxs", "0.90,0.95",
+    "--det_gamma_w0_maxs", "0.90,0.95",
+    "--attn_dim", "128",
+    "--scan_dim", "32",
+    "--key_rank", "32",
+    "--attn_tau", "1.20",
+    "--use_dcs",
+    "--no-shared_simplex",
+    "--no-q_bias",
+    "--use_cosine_qk",
+    "--center_qk_keys",
+    "--norm_before_dfg_fusion",
+    "--unit_axis_seg_head",
+    "--ortho_seg_diff",
+    "--no-use_seg_prior_bias",
+    "--unit_axis_eps_delta", "0.15",
+    "--smooth_calib_bounds",
+    "--seg_calib_init_scale", "10.0",
+    "--seg_calib_init_bias", "0.0",
+    "--seg_calib_min_scale", "2.0",
+    "--seg_calib_max_scale", "11.5",
+    "--seg_calib_min_bias", "-0.10",
+    "--seg_calib_max_bias", "0.25",
+    "--seg_calib_threshold_centered",
+    "--unit_axis_det_head",
+    "--ortho_det_diff",
+    "--det_calib_threshold_centered",
+    "--det_calib_init_scale", "4.5",
+    "--det_calib_init_bias", "0.0",
+    "--det_calib_min_scale", "1.5",
+    "--det_calib_max_scale", "8.0",
+    "--det_calib_min_bias", "-0.10",
+    "--det_calib_max_bias", "0.50",
+    "--det_gem_beta_max", "0.25",
+    "--det_gem_beta_shift", "1.2",
+    "--det_seg_attn_tau", "0.0",
+    "--no-det_gem_on_seg",
+    "--no-det_tri_evidence",
+    "--det_tri_weights", "0.50,0.50,0.00",
+    "--no-det_seg_peak_fusion",
+    "--det_seg_peak_weight", "0.35",
+    "--det_seg_peak_center", "0.5",
+    "--det_seg_peak_scale", "3.0",
+    "--det_label_smoothing", "0.05",
+    "--det_class_balance",
+    "--anchor_mode", "epoch1",
+    "--anchor_lambda", "0.002",
+    "--anchor_lora_a",
+    "--anchor_text_and_qk",
+    "--no-anchor_keep_lora_b_zero",
+    "--anchor_calib",
+    "--calib_lr", "5e-4",
+    "--lambda_text_anchor", "0.20",
+    "--text_anchor_mode", "carrier_diff",
+    "--text_anchor_hinge_diff",
+    "--text_cone_margin", "0.78",
+    "--text_gram_weight", "0.50",
+    "--text_stage_uniform",
+    "--hybrid_alpha_max", "0.10",
+    "--text_adapt_weight", "0.20",
+    "--text_trust_mu", "2.5",
+    "--text_max_w", "0.35",
+    "--text_lr", "1.5e-4",
+    "--lr_gamma", "0.85",
+    "--weight_decay", "1e-4",
+    "--det_logit_scale", "2.5",
+    "--phys_aug_prob", "0.25",
+    "--include_grayscale",
+    "--no-use_pos_only_dice",
+    "--use_squared_dice",
+    "--no-hybrid_squared_fg_dice",
+    "--lambda_bal_bce", "0.0",
+    "--bal_bce_fg_weight", "0.15",
+    "--no-bal_bce_any_fg",
+    "--lambda_stage_seg", "0.0",
+    "--no-stage_seg_clean",
+    "--lambda_stage_det", "0.20",
+    "--lambda_det_margin_cap", "0.0",
+    "--det_margin_cap", "4.0",
+    "--lambda_det_patch_contrast", "0.0",
+    "--no-use_logit_norm_cap",
+    "--logit_norm_cap_lambda", "0.15",
+    "--logit_norm_cap_norm_cap", "-1.5",
+    "--logit_norm_cap_margin_cap", "6.0",
+    "--logit_norm_cap_norm_weight", "0.20",
+    "--logit_norm_cap_inter_margin", "3.0",
+    "--logit_norm_cap_zero_offset",
+    "--logit_norm_cap_intra_auc", "0.15",
+    "--logit_norm_cap_pos_margin_cap", "6.0",
+    "--logit_norm_cap_neg_margin_cap", "8.5",
+    "--logit_norm_cap_bg_pos_weight", "0.10",
+    "--keep_schedule", "fixed_eval",
+    "--keep_ratios_eval", "1.0,1.0",
+    "--no-use_peer_centering",
+    "--peer_mode", "q25_norm_gate",
+    "--peer_excl_radius", "10",
+    "--peer_centering_weight", "0.50",
+    "--peer_topk", "16",
+    "--peer_sim_thresh", "0.80",
+    "--peer_sim_temp", "0.05",
+]
+
 ABLATION_ARMS: dict[str, list[str]] = {
     "A1_subspace": ["--text_mode", "cached_stage_align", "--no-use_vv_seg", "--no-use_protocops", "--no-use_tta_distill", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--no-use_squared_dice", "--no-hybrid_squared_fg_dice", "--lambda_bal_bce", "0.0", "--lambda_stage_seg", "0.0", "--lambda_stage_det", "0.0", "--no-use_logit_norm_cap", "--keep_schedule", "fixed_eval", "--keep_ratios_eval", "1.0,1.0", "--decoder_mode", "fixed_7x7", "--no-blur_in_train", "--no-prob_space_smoothing", "--no-decoder_bounded_gates", "--no-unit_axis_seg_head", "--no-ortho_seg_diff", "--no-use_seg_prior_bias", "--no-unit_axis_det_head", "--no-ortho_det_diff", "--no-center_qk_keys", "--no-norm_before_dfg_fusion", "--no-text_anchor_hinge_diff", "--no-propagate_merged_bg", "--n_bg_clusters", "1", "--bg_cluster_mode", "spherical_kmeans", "--anchor_mode", "epoch1", "--anchor_lambda", "0.002", "--no-anchor_lora_a", "--no-anchor_text_and_qk", "--lambda_text_anchor", "0.06", "--text_cone_margin", "0.55", "--text_gram_weight", "0.0", "--no-text_stage_uniform", "--hybrid_alpha_max", "0.20", "--attn_dim", "48", "--scan_dim", "24", "--key_rank", "24", "--attn_tau", "8.0", "--use_dcs", "--no-use_cosine_qk", "--no-shared_simplex", "--no-post_ln_head_mode", "--no-seg_stage2_post_ln", "--dw_trust_mu", "1.0", "--dw_max_w", "1.0", "--no-smooth_dw_gate", "--text_trust_mu", "1.0", "--text_max_w", "1.0", "--text_anchor_mode", "legacy", "--det_logit_scale", "1.0", "--phys_aug_prob", "0.20"],
     "A2_protocops": [*_V9_DENSE_FLAGS, "--use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--decoder_mode", "stationary_multiscale"],
@@ -483,7 +627,7 @@ ABLATION_ARMS: dict[str, list[str]] = {
     "A3_sink_sparse": [*_V9_SPARSE_FLAGS, "--no-use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--decoder_mode", "stationary_multiscale", "--propagate_merged_bg", "--n_bg_clusters", "4", "--bg_cluster_mode", "spherical_kmeans"],
     "A4_dual_kernel": [*_V9_DENSE_FLAGS, "--no-use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--decoder_mode", "adaptive", "--no-train_blur_fine_only"],
     "A5a_patch_ms": [*_V9_DENSE_FLAGS, "--no-use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--decoder_mode", "stationary_multiscale"],
-    "A5_full": [*_V11_BALANCED_FLAGS, "--no-use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax", "--decoder_mode", "stationary_multiscale"],
+    "A5_full": [*_V12_N2_BALANCED_FLAGS, "--no-use_protocops", "--no-use_hpa_dsr", "--no-use_inter_pmax"],
 }
 assert tuple(ABLATION_ARMS.keys()) == PRE_REGISTERED_ABLATION_ARMS
 
@@ -585,6 +729,8 @@ def parse_arm_model_kwargs(arm_name: str) -> dict:
     p.add_argument("--dw_use_silu", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--dw_use_bias", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--dw_use_id", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--head_nl_rank", type=int, default=128)
+    p.add_argument("--head_nl_alpha", type=float, default=128.0)
     p.add_argument("--head_nl_negative_slope", type=float, default=0.1)
     p.add_argument("--det_nl_rank", type=int, default=64)
     p.add_argument("--det_nl_alpha", type=float, default=64.0)
@@ -749,6 +895,8 @@ def parse_arm_model_kwargs(arm_name: str) -> dict:
         "dw_use_silu": bool(ns.dw_use_silu),
         "dw_use_bias": bool(ns.dw_use_bias),
         "dw_use_id": bool(ns.dw_use_id),
+        "head_nl_rank": ns.head_nl_rank,
+        "head_nl_alpha": ns.head_nl_alpha,
         "head_nl_negative_slope": float(ns.head_nl_negative_slope),
         "det_nl_rank": int(ns.det_nl_rank),
         "det_nl_alpha": float(ns.det_nl_alpha),
@@ -1036,6 +1184,7 @@ def count_ref_trainable_params(model) -> int:
 def cmd_cuda_gate(args) -> int:
     seed_everything(PRIMARY_SEED, NUM_THREADS)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    configure_cuda_precision(device)
     arm_name = str(getattr(args, "arm_name", "A5_full"))
     arm_cfg = parse_arm_model_kwargs(arm_name)
 
@@ -1122,7 +1271,7 @@ def cmd_cuda_gate(args) -> int:
             _ = torch.stack(s_acc, dim=0).mean(dim=0)
 
         def _a15_1view_bf16():
-            bf16_ok = device.type == "cuda" and torch.cuda.is_bf16_supported()
+            bf16_ok = native_bf16_supported(device)
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=bf16_ok):
                 _a15_1view()
 
@@ -1146,6 +1295,9 @@ def cmd_cuda_gate(args) -> int:
         tokenizer_fn=tok,
         use_vv_seg=arm_cfg["use_vv_seg"],
         vv_mode=arm_cfg["vv_mode"],
+        n_groups=len(arm_cfg["image_levels"]) if arm_cfg["image_levels"] else 3,
+        head_nl_rank=arm_cfg["head_nl_rank"],
+        head_nl_alpha=arm_cfg["head_nl_alpha"],
         image_levels=arm_cfg["image_levels"],
         text_levels=arm_cfg["text_levels"],
         dw_lora_rank=arm_cfg["dw_lora_rank"],
@@ -1355,7 +1507,16 @@ def cmd_cuda_gate(args) -> int:
     return 0 if gate_pass else 2
 
 
+def _default_groups(arm):
+    if arm not in ABLATION_ARMS:
+        return 3
+    levels = parse_arm_model_kwargs(arm)["image_levels"]
+    return len(levels) if levels else 3
+
+
 def cmd_train(args) -> int:
+    if args.n_groups is None:
+        args.n_groups = 3 if getattr(args, "no_arm_defaults", False) else _default_groups(args.arm_name)
     arm_tag = f"{args.arm_name}_g{args.n_groups}" if int(args.n_groups) != 3 else str(args.arm_name)
     run_id = args.run_id or f"train_{arm_tag}_{args.dataset}_s{args.seed}"
     save_dir = Path(args.save_path)
@@ -1545,8 +1706,24 @@ def derive_hybrid_from_cls_only_record(
 def cmd_eval(args) -> int:
     seed_everything(args.seed, NUM_THREADS)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    overrides = dict(
+        eval_decoder_mode=getattr(args, "eval_decoder_mode", "ckpt"),
+        also_eval_domain_agnostic=getattr(args, "also_eval_domain_agnostic", False),
+        override_peer_centering=getattr(args, "override_peer_centering", None),
+        override_peer_mode=getattr(args, "override_peer_mode", None),
+    )
+    suffix = ""
+    if overrides["eval_decoder_mode"] != "ckpt":
+        suffix += "_" + overrides["eval_decoder_mode"]
+    if overrides["override_peer_centering"] is not None:
+        suffix += "_peer_on" if overrides["override_peer_centering"] else "_peer_off"
+    if overrides["override_peer_mode"]:
+        suffix += "_" + overrides["override_peer_mode"]
+    if overrides["also_eval_domain_agnostic"]:
+        suffix += "_dual"
     fallback_src = args.source_dataset or "UNKNOWN"
     run_id = args.run_id or f"eval_{args.arm_name}_{fallback_src}_to_{args.target_dataset}_s{args.seed}_{args.score_rule}"
+    run_id += suffix
     try:
         model, payload = load_model_from_checkpoint(
             Path(args.checkpoint),
@@ -1558,6 +1735,7 @@ def cmd_eval(args) -> int:
             args.run_id
             or f"eval_{payload.get('arm_name', args.arm_name)}_{payload['source_dataset']}_to_{args.target_dataset}_s{int(payload.get('seed', args.seed))}_{args.score_rule}"
         )
+        run_id += suffix
         pred_path = Path(args.predictions_dir) / f"{run_id}.npz"
         metrics = evaluate_dataset(
             model,
@@ -1568,81 +1746,90 @@ def cmd_eval(args) -> int:
             keep_ratios=tuple(payload.get("keep_ratios_eval", DEFAULT_KEEP_RATIOS)),
             num_workers=int(getattr(args, "num_workers", 0)),
             save_predictions_path=pred_path,
+            eval_decoder_mode=overrides["eval_decoder_mode"],
+            also_eval_domain_agnostic=overrides["also_eval_domain_agnostic"],
+            override_peer_centering=overrides["override_peer_centering"],
+            override_peer_mode=overrides["override_peer_mode"],
             amp=bool(getattr(args, "eval_amp", False)),
             amp_dtype=str(getattr(args, "eval_amp_dtype", "fp16")),
             skip_holdout_cohorts=bool(getattr(args, "skip_holdout_cohorts", False)),
         )
-        append_run_record(
-            run_id=run_id,
-            scope=args.scope,
-            model_name=str(payload.get("arm_name", args.arm_name)),
-            source_dataset=str(payload["source_dataset"]),
-            target_dataset=args.target_dataset,
-            seed=int(payload.get("seed", args.seed)),
-            epoch=int(payload["epoch"]),
-            score_rule=args.score_rule,
-            cli=" ".join(sys.argv),
-            checkpoint_path=str(args.checkpoint),
-            predictions_path=str(pred_path),
-            metrics=metrics,
-            status="COMPLETED",
-            runs_path=args.runs_path,
-        )
-        if getattr(args, "also_emit_hybrid", False) and args.score_rule == "cls_only":
-            hyb_run_id = (
-                run_id[:-len("_cls_only")] + "_hybrid"
-                if run_id.endswith("_cls_only")
-                else f"{run_id}_hybrid"
-            )
-            hyb_pred_path = Path(args.predictions_dir) / f"{hyb_run_id}.npz"
-            hyb_metrics, hyb_pred_path = derive_score_rule_from_cls_only_record(
-                metrics, pred_path, hyb_pred_path, score_rule="hybrid"
-            )
+        variants = [(run_id, pred_path, metrics)]
+        if "domain_agnostic" in metrics:
+            alternate = metrics.pop("domain_agnostic")
+            variants.append((run_id + "_domain_agnostic", Path(alternate["predictions_path"]), alternate))
+        for run_id, pred_path, metrics in variants:
             append_run_record(
-                run_id=hyb_run_id,
+                run_id=run_id,
                 scope=args.scope,
                 model_name=str(payload.get("arm_name", args.arm_name)),
                 source_dataset=str(payload["source_dataset"]),
                 target_dataset=args.target_dataset,
                 seed=int(payload.get("seed", args.seed)),
                 epoch=int(payload["epoch"]),
-                score_rule="hybrid",
+                score_rule=args.score_rule,
                 cli=" ".join(sys.argv),
                 checkpoint_path=str(args.checkpoint),
-                predictions_path=str(hyb_pred_path),
-                metrics=hyb_metrics,
-                notes="derived_exact_from_cls_only_0gpu",
+                predictions_path=str(pred_path),
+                metrics=metrics,
                 status="COMPLETED",
                 runs_path=args.runs_path,
             )
-        if getattr(args, "also_emit_industrial", False) and args.score_rule == "cls_only":
-            ind_run_id = (
-                run_id[:-len("_cls_only")] + "_industrial"
-                if run_id.endswith("_cls_only")
-                else f"{run_id}_industrial"
-            )
-            ind_pred_path = Path(args.predictions_dir) / f"{ind_run_id}.npz"
-            ind_metrics, ind_pred_path = derive_score_rule_from_cls_only_record(
-                metrics, pred_path, ind_pred_path, score_rule="industrial"
-            )
-            append_run_record(
-                run_id=ind_run_id,
-                scope=args.scope,
-                model_name=str(payload.get("arm_name", args.arm_name)),
-                source_dataset=str(payload["source_dataset"]),
-                target_dataset=args.target_dataset,
-                seed=int(payload.get("seed", args.seed)),
-                epoch=int(payload["epoch"]),
-                score_rule="industrial",
-                cli=" ".join(sys.argv),
-                checkpoint_path=str(args.checkpoint),
-                predictions_path=str(ind_pred_path),
-                metrics=ind_metrics,
-                notes="derived_exact_from_cls_only_0gpu",
-                status="COMPLETED",
-                runs_path=args.runs_path,
-            )
-        print(json.dumps(metrics, indent=2))
+            if getattr(args, "also_emit_hybrid", False) and args.score_rule == "cls_only":
+                hyb_run_id = (
+                    run_id[:-len("_cls_only")] + "_hybrid"
+                    if run_id.endswith("_cls_only")
+                    else f"{run_id}_hybrid"
+                )
+                hyb_pred_path = Path(args.predictions_dir) / f"{hyb_run_id}.npz"
+                hyb_metrics, hyb_pred_path = derive_score_rule_from_cls_only_record(
+                    metrics, pred_path, hyb_pred_path, score_rule="hybrid"
+                )
+                append_run_record(
+                    run_id=hyb_run_id,
+                    scope=args.scope,
+                    model_name=str(payload.get("arm_name", args.arm_name)),
+                    source_dataset=str(payload["source_dataset"]),
+                    target_dataset=args.target_dataset,
+                    seed=int(payload.get("seed", args.seed)),
+                    epoch=int(payload["epoch"]),
+                    score_rule="hybrid",
+                    cli=" ".join(sys.argv),
+                    checkpoint_path=str(args.checkpoint),
+                    predictions_path=str(hyb_pred_path),
+                    metrics=hyb_metrics,
+                    notes="derived_exact_from_cls_only_0gpu",
+                    status="COMPLETED",
+                    runs_path=args.runs_path,
+                )
+            if getattr(args, "also_emit_industrial", False) and args.score_rule == "cls_only":
+                ind_run_id = (
+                    run_id[:-len("_cls_only")] + "_industrial"
+                    if run_id.endswith("_cls_only")
+                    else f"{run_id}_industrial"
+                )
+                ind_pred_path = Path(args.predictions_dir) / f"{ind_run_id}.npz"
+                ind_metrics, ind_pred_path = derive_score_rule_from_cls_only_record(
+                    metrics, pred_path, ind_pred_path, score_rule="industrial"
+                )
+                append_run_record(
+                    run_id=ind_run_id,
+                    scope=args.scope,
+                    model_name=str(payload.get("arm_name", args.arm_name)),
+                    source_dataset=str(payload["source_dataset"]),
+                    target_dataset=args.target_dataset,
+                    seed=int(payload.get("seed", args.seed)),
+                    epoch=int(payload["epoch"]),
+                    score_rule="industrial",
+                    cli=" ".join(sys.argv),
+                    checkpoint_path=str(args.checkpoint),
+                    predictions_path=str(ind_pred_path),
+                    metrics=ind_metrics,
+                    notes="derived_exact_from_cls_only_0gpu",
+                    status="COMPLETED",
+                    runs_path=args.runs_path,
+                )
+            print(json.dumps(metrics, indent=2))
         return 0
     except Exception as exc:
         append_run_record(
@@ -2028,7 +2215,8 @@ def cmd_run_suite(args) -> int:
         for arm in args.arms:
             if arm not in ABLATION_ARMS:
                 raise ValueError(f"Unknown ablation arm {arm!r}; valid={list(ABLATION_ARMS)}")
-            arm_tag = f"{arm}_g{int(getattr(args, 'n_groups', 3))}" if int(getattr(args, "n_groups", 3)) != 3 else arm
+            groups = getattr(args, "n_groups", None) or _default_groups(arm)
+            arm_tag = f"{arm}_g{groups}" if groups != 3 else arm
             save_dir = Path(args.work_dir) / f"{arm_tag}_{args.source}_s{seed}"
             t_run_id = f"train_{arm_tag}_{args.source}_s{seed}"
             train_ok = True
@@ -2041,7 +2229,7 @@ def cmd_run_suite(args) -> int:
                     batch_size=args.batch_size,
                     seed=seed,
                     save_path=save_dir,
-                    n_groups=int(getattr(args, "n_groups", 3)),
+                    n_groups=groups,
                     max_steps_per_epoch=args.max_steps_per_epoch,
                     extra_train_args=runtime_train_flags,
                     scope="CROSS_INDUSTRIAL_DEV",
@@ -2145,13 +2333,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--batch_size", type=int, default=6)
     p_tr.add_argument("--seed", type=int, default=PRIMARY_SEED)
     p_tr.add_argument("--save_path", type=Path, required=True)
-    p_tr.add_argument("--n_groups", type=int, default=3)
+    p_tr.add_argument("--n_groups", type=int, default=None)
     p_tr.add_argument("--max_steps_per_epoch", type=int, default=0)
     p_tr.add_argument("--scope", type=str, default="CROSS_INDUSTRIAL_DEV")
     p_tr.add_argument("--no_arm_defaults", action="store_true")
     p_tr.add_argument("--extra_train_args", nargs=argparse.REMAINDER, default=[])
 
     p_ev = sub.add_parser("eval")
+    add_eval_overrides(p_ev)
     p_ev.add_argument("--run_id", type=str, default=None)
     p_ev.add_argument("--arm_name", type=str, default="A5_full")
     p_ev.add_argument("--checkpoint", type=Path, required=True)
@@ -2193,7 +2382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_suite.add_argument("--epochs", type=int, default=12)
     p_suite.add_argument("--batch_size", type=int, default=6)
     p_suite.add_argument("--eval_batch_size", type=int, default=None)
-    p_suite.add_argument("--n_groups", type=int, default=3, choices=[2, 3, 4, 6])
+    p_suite.add_argument("--n_groups", type=int, default=None, choices=[2, 3, 4, 6])
     p_suite.add_argument("--amp", action="store_true")
     p_suite.add_argument("--amp_dtype", type=str, default="bf16", choices=["bf16", "fp16"])
     p_suite.add_argument("--grad_checkpointing", action="store_true")

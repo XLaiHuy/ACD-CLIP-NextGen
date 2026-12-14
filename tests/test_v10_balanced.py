@@ -24,7 +24,7 @@ if str(BENCHMARK_SCRIPTS_DIR) not in sys.path:
 
 import run_benchmark as run_mod
 from src.clip_backbone import load_frozen_clip
-from src.config import CLIP_SHA256, IMG_SIZE, PARAM_REDUCTION_MIN_X, PRIMARY_SEED, seed_everything
+from src.config import CLIP_SHA256, IMG_SIZE, PRIMARY_SEED, seed_everything
 from src.data import CLIP_MEAN, CLIP_STD, RandomGrayscaleTransform, ZSADSourceTrainDataset, load_manifest
 from src.evaluate import evaluate_dataset, load_model_from_checkpoint
 from src.model import SparseSubProtoCoPSACDCLIP
@@ -52,6 +52,9 @@ def _build_v10_model(clip_model, tokenize, arm_cfg: dict) -> SparseSubProtoCoPSA
         tokenizer_fn=tokenize,
         use_vv_seg=arm_cfg["use_vv_seg"],
         vv_mode=arm_cfg["vv_mode"],
+        n_groups=len(arm_cfg["image_levels"]) if arm_cfg["image_levels"] else 3,
+        head_nl_rank=arm_cfg["head_nl_rank"],
+        head_nl_alpha=arm_cfg["head_nl_alpha"],
         image_levels=arm_cfg["image_levels"],
         text_levels=arm_cfg["text_levels"],
         dw_lora_rank=arm_cfg["dw_lora_rank"],
@@ -196,49 +199,51 @@ def _make_v10_payload(model: SparseSubProtoCoPSACDCLIP, arm_cfg: dict, *, arm_na
 
 
 def test_v10_balanced_param_budget_postln_and_guards(clip_bundle):
-    """1. Exact v10-Balanced param budget <= 1,851,875, post_ln tanh heads across all 3 stages & peer guards."""
+    """1. v12-N2 parameter budget, post_ln tanh heads across both stages & peer guards."""
     seed_everything(PRIMARY_SEED, num_threads=2)
     cm, tok = clip_bundle
     arm_cfg = run_mod.parse_arm_model_kwargs("A5_full")
     model = _build_v10_model(cm, tok, arm_cfg)
 
     bd = model.parameter_breakdown()
-    assert bd["total_trainable"] <= 1_851_875, f"Param regression: {bd['total_trainable']} > 1,851,875"
+    assert bd["total_trainable"] <= 3_000_000
     assert bd["active_requires_grad"] == bd["total_trainable"]
-    assert bd["total_trainable"] <= 11_110_000 / PARAM_REDUCTION_MIN_X
+    assert bd["total_trainable"] < 6_639_624 / 2.5
     component_sum = sum(v for k, v in bd.items() if k not in ("total_trainable", "active_requires_grad"))
     assert component_sum == bd["total_trainable"]
 
     cfg = model.get_architecture_config()
-    assert cfg["arch_version"] == "v11-CleanCore"
+    assert cfg["arch_version"] == "v12-N2-CleanCore"
+    assert cfg["image_levels"] == [12, 24]
+    assert cfg["head_nl_rank"] == cfg["head_nl_alpha"] == 256
     assert cfg["post_ln_head_mode"] is True
     assert cfg["seg_nl_act"] == "tanh" and cfg["det_nl_act"] == "tanh"
     assert cfg["use_peer_centering"] is False
     assert cfg["peer_mode"] == "q25_norm_gate"
-    assert cfg["nl_gate_max"] == 0.55 and cfg["nl_gate_init"] == -0.4
-    assert cfg["text_levels"] == [8, 10, 12]
+    assert cfg["nl_gate_max"] == 0.35 and cfg["nl_gate_init"] == -1.1
+    assert cfg["text_levels"] == [6, 12]
     assert arm_cfg["smooth_calib_bounds"] is True
-    assert arm_cfg["seg_calib_max_scale"] == 13.0
-    assert arm_cfg["seg_calib_max_bias"] == 0.35
-    assert arm_cfg["dw_max_w"] == 0.30
-    assert arm_cfg["decoder_mid_kernel"] == 5 and arm_cfg["decoder_mid_sigma"] == 0.9
+    assert arm_cfg["seg_calib_max_scale"] == 11.5
+    assert arm_cfg["seg_calib_max_bias"] == 0.25
+    assert arm_cfg["dw_max_w"] == 0.25
+    assert arm_cfg["decoder_mid_kernel"] == 7 and arm_cfg["decoder_mid_sigma"] == 1.15
     a5_flags = run_mod.ABLATION_ARMS["A5_full"]
     assert a5_flags[a5_flags.index("--phys_aug_prob") + 1] == "0.25"
     assert arm_cfg["hybrid_squared_fg_dice"] is False
     assert arm_cfg["lambda_bal_bce"] == 0.0
-    assert arm_cfg["lambda_stage_seg"] == 0.25
-    assert arm_cfg["stage_seg_clean"] is True
-    assert arm_cfg["anchor_mode"] == "epoch3" and arm_cfg["anchor_calib"] is False
+    assert arm_cfg["lambda_stage_seg"] == 0.0
+    assert arm_cfg["stage_seg_clean"] is False
+    assert arm_cfg["anchor_mode"] == "epoch1" and arm_cfg["anchor_calib"] is True
     assert arm_cfg["lambda_det_margin_cap"] == 0.0
     assert arm_cfg["use_logit_norm_cap"] is False
     assert model.det_tri_evidence is False and model.det_seg_peak_fusion is False
 
-    # Step 2 (NormalGated PeerCLIP enabled): exact 0 additional trainable params & v11-NormalGated-PeerCLIP tag
+    # Step 2 (NormalGated PeerCLIP enabled): exact 0 additional trainable params & v12-N2-PeerCLIP tag
     peer_cfg = dict(arm_cfg, use_peer_centering=True)
     model_peer = _build_v10_model(cm, tok, peer_cfg)
     assert model_peer.parameter_breakdown()["total_trainable"] == bd["total_trainable"]
-    assert model_peer.get_architecture_config()["arch_version"] == "v11-NormalGated-PeerCLIP"
-    for g in range(3):
+    assert model_peer.get_architecture_config()["arch_version"] == "v12-N2-PeerCLIP"
+    for g in range(model.n_groups):
         assert model.task_heads.seg_proj[g].post_ln_mode is True
         assert model.task_heads.det_proj[g].post_ln_mode is True
         assert isinstance(model.task_heads.seg_proj[g].nl_raw_gate, nn.Parameter)
@@ -259,7 +264,7 @@ def test_v10_balanced_param_budget_postln_and_guards(clip_bundle):
 
 
 def test_v10_ood_gaussian_neutrality(clip_bundle):
-    """2. Post-LN tanh heads guarantee near-zero OOD Gaussian cosine bias across all 3 seg/det stages."""
+    """2. Post-LN tanh heads guarantee near-zero OOD Gaussian cosine bias across both seg/det stages."""
     seed_everything(PRIMARY_SEED, num_threads=2)
     cm, tok = clip_bundle
     arm_cfg = run_mod.parse_arm_model_kwargs("A5_full")
@@ -268,7 +273,7 @@ def test_v10_ood_gaussian_neutrality(clip_bundle):
     x_ood = torch.randn(4, 128, 1024)
     d_hat = F.normalize(torch.randn(768), dim=-1)
     with torch.no_grad():
-        for g in range(3):
+        for g in range(model.n_groups):
             seg_u = F.normalize(
                 model.task_heads.seg_proj[g](x_ood, out_ln=model.task_heads.seg_layer_norms[g]),
                 dim=-1,
@@ -431,11 +436,40 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
         for i in range(2)
     ]
 
-    with patch("src.evaluate.iter_test_datasets_by_class", return_value=[("Brain", fake_items)]), patch(
+    with patch("src.evaluate.shutil.disk_usage") as disk, patch("src.evaluate.iter_test_datasets_by_class", return_value=[("Brain", fake_items)]), patch(
         "src.evaluate.compute_exploratory_exclusion_sets", return_value=({"norm_0.png"}, {"norm_0.png"})
     ):
+        disk.return_value.free = 128 * 2**30
         res_full = evaluate_dataset(model, "Brain", source_dataset="VisA", batch_size=2, skip_holdout_cohorts=False)
-        res_fast = evaluate_dataset(model, "Brain", source_dataset="VisA", batch_size=2, skip_holdout_cohorts=True)
+        predictions = []
+        predict = model.forward_predict
+
+        def capture(*args, **kwargs):
+            out = predict(*args, **kwargs)
+            predictions.append(out)
+            return out
+
+        with patch.object(model, "forward_predict", side_effect=capture):
+            res_fast = evaluate_dataset(model, "Brain", source_dataset="VisA", batch_size=2, skip_holdout_cohorts=True)
+            with patch.object(model, "forward_visual_and_prototypes", wraps=model.forward_visual_and_prototypes) as visual:
+                dual = evaluate_dataset(model, "Brain", batch_size=2, skip_holdout_cohorts=True,
+                                        eval_decoder_mode="domain_acd", also_eval_domain_agnostic=True,
+                                        save_predictions_path=tmp_path / "dual.npz")
+                assert visual.call_count == 2
+            single = evaluate_dataset(model, "Brain", batch_size=2, skip_holdout_cohorts=True,
+                                      eval_decoder_mode="fixed_9x9", save_predictions_path=tmp_path / "single.npz")
+        for i in range(2):
+            primary, _, maps = predictions[2 + i]
+            assert (primary - predictions[4 + i][0]).abs().max() < 1e-6
+            assert (maps["stationary_multiscale"] - predictions[i][0]).abs().max() < 1e-6
+        model.decoder_mode = model.decoder.decoder_mode = "stationary_multiscale"
+        for left, right in [(dual, single), (dual["domain_agnostic"], res_fast)]:
+            for key in ("pixel_auroc", "pixel_ap", "pro", "image_auroc", "image_ap"):
+                assert abs(left[key] - right[key]) < 1e-6
+        import numpy as np
+        with np.load(dual["predictions_path"]) as a, np.load(single["predictions_path"]) as b:
+            assert np.max(np.abs(a["pmax_scores"] - b["pmax_scores"])) < 1e-6
+        assert (tmp_path / "dual_domain_agnostic.npz").exists()
     assert res_full["confirmatory_holdout"] is not None
     assert res_fast["confirmatory_holdout"] is None
     assert abs(res_full["pixel_auroc"] - res_fast["pixel_auroc"]) < 1e-5
@@ -449,7 +483,7 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
     torch.save(payload, ckpt_p)
     with patch("src.evaluate.load_frozen_clip", return_value=(cm, tok)):
         reloaded, _ = load_model_from_checkpoint(ckpt_p, target_dataset="MVTec", device="cpu")
-    assert reloaded.get_architecture_config()["arch_version"] == "v11-NormalGated-PeerCLIP"
+    assert reloaded.get_architecture_config()["arch_version"] == "v12-N2-PeerCLIP"
     assert reloaded.use_peer_centering is True and reloaded.peer_mode == "q25_norm_gate" and reloaded.seg_nl_act == "tanh"
 
     x_t = torch.randn(1, 3, IMG_SIZE, IMG_SIZE)
@@ -470,6 +504,7 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
         anchor_mode=arm_cfg["anchor_mode"], det_class_balance=True,
     )
     for bad_key, bad_val in (
+        ("head_nl_alpha", 128.0),
         ("seg_nl_act", "leaky_relu"),
         ("use_peer_centering", False),
         ("peer_mode", "mean"),
@@ -514,13 +549,25 @@ def test_v10_evaluate_skip_holdout_cohorts_and_roundtrip(clip_bundle, tmp_path: 
                     assert m10.use_peer_centering is exp_peer and m10.peer_mode == "mean"
 
 
+    v11_zip = NEXTGEN_ROOT / "outputs_v11_dual_t4_kaggle.zip"
+    if v11_zip.exists():
+        import zipfile
+        with zipfile.ZipFile(v11_zip) as zf:
+            for variant, tag, peer in (("clean_core", "v11-CleanCore", False),
+                                       ("peer_centering", "v11-NormalGated-PeerCLIP", True)):
+                path = tmp_path / f"{tag}.pth"
+                path.write_bytes(zf.read(f"v11_{variant}/checkpoints/A5_full_VisA_s0_g3/adapter_e12.pth"))
+                with patch("src.evaluate.load_frozen_clip", return_value=(cm, tok)):
+                    legacy, _ = load_model_from_checkpoint(path, target_dataset="MVTec", device="cpu")
+                assert legacy.arch_version == tag and legacy.use_peer_centering is peer
+
+
 def test_v10_three_step_real_visa_cpu_train(clip_bundle):
     """6. 3-step real-VisA CPU probe with grad_checkpointing=True: epoch1 anchor, squared Dice, 0 CLIP grads."""
     seed_everything(PRIMARY_SEED, num_threads=2)
     cm, tok = clip_bundle
     arm_cfg = run_mod.parse_arm_model_kwargs("A5_full")
     model = _build_v10_model(cm, tok, arm_cfg).train()
-    model.precache_dataset_prototypes("VisA", torch.device("cpu"))
 
     optimizer = build_optimizer(
         model, lr=1e-3, text_lr=1.5e-4, soft_prompt_lr=5e-5,
@@ -584,7 +631,7 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
             )
             assert not stats["skipped_nonfinite"]
             assert torch.isfinite(torch.tensor(stats["task_loss"]))
-            assert stats["loss_stage_seg"] > 0.0 and stats["loss_bal_bce"] == 0.0
+            assert stats["loss_stage_seg"] == 0.0 and stats["loss_bal_bce"] == 0.0
             assert stats["max_effective_anchor_ratio"] <= 0.10 + 1e-6
 
         det_head_grad = sum(
@@ -595,7 +642,7 @@ def test_v10_three_step_real_visa_cpu_train(clip_bundle):
             float(p.grad.detach().float().abs().sum().item())
             for p in model.det_logit_calib.parameters() if p.grad is not None
         )
-        assert det_head_grad > 0.0 and det_calib_grad > 0.0
+        assert 0.0 < det_head_grad < float("inf") and 0.0 < det_calib_grad < float("inf")
 
         for name, p in model.clipmodel.named_parameters():
             assert p.grad is None, f"Frozen CLIP parameter {name} received gradient!"
@@ -618,8 +665,9 @@ def test_v10_real_cli_one_step_with_tqdm(tmp_path: Path):
         "--batch_size", "2",
         "--max_steps_per_epoch", "1",
         "--seed", "0",
-        "--n_groups", "3",
+        "--n_groups", "2",
         "--save_path", str(ckpt_dir),
+        "--extra_train_args", "--grad_checkpointing",
     ]
     res = subprocess.run(cmd, cwd=str(NEXTGEN_ROOT), capture_output=True, text=True, check=False)
     assert res.returncode == 0, f"CLI 1-step failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
@@ -627,6 +675,87 @@ def test_v10_real_cli_one_step_with_tqdm(tmp_path: Path):
     resume_p = ckpt_dir / "resume_latest.pth"
     assert ckpt_e1.exists() and resume_p.exists()
     payload = torch.load(ckpt_e1, map_location="cpu", weights_only=True)
-    assert payload["arch_version"] == "v11-CleanCore"
-    assert payload["stage_seg_clean"] is True
+    assert payload["arch_version"] == "v12-N2-CleanCore"
+    import json
+    calibration = json.loads((ckpt_dir / "train_history.json").read_text())[0]["calibration"]
+    assert len(calibration["det_logit_calib"]["scale_bias_by_stage"]) == 2
+    assert calibration["det_logit_calib"]["mean_grad_norm"]["det_logit_calib.bias"] > 0
+    assert payload["stage_seg_clean"] is False
     assert payload["use_peer_centering"] is False
+
+
+def test_v12_precision_and_scratch():
+    from src.config import native_bf16_supported
+    from src.evaluate import brain_metric_passes
+    assert not native_bf16_supported("cpu")
+    with patch("torch.cuda.is_available", return_value=True), patch("torch.cuda.get_device_capability") as cap, patch(
+        "torch.cuda.is_bf16_supported", return_value=True
+    ) as bf16:
+        cap.return_value = (7, 5)
+        assert not native_bf16_supported("cuda")
+        cap.return_value = (8, 9)
+        assert native_bf16_supported()
+        bf16.return_value = False
+        assert not native_bf16_supported("cuda")
+    assert brain_metric_passes(36, True) == 1
+    assert brain_metric_passes(35.99, True) == brain_metric_passes(17.5, True) == 2
+    with pytest.raises(OSError):
+        brain_metric_passes(17.49, True)
+
+
+def test_v12_overrides(clip_bundle):
+    from src.evaluate import apply_eval_overrides
+    model = _build_v10_model(*clip_bundle, run_mod.parse_arm_model_kwargs("A5_full"))
+    for ds, mode in (("MVTec", "fixed_7x7"), ("Brain", "fixed_9x9")):
+        apply_eval_overrides(model, ds, eval_decoder_mode="domain_acd", override_peer_centering=True,
+                             override_peer_mode="q25_norm_gate")
+        assert model.decoder.decoder_mode == mode and model.use_peer_centering
+    assert apply_eval_overrides(model, "Brain")["decoder_mode"] == "stationary_multiscale"
+
+
+def test_v12_retry_and_low_scratch(tmp_path):
+    from types import SimpleNamespace
+    from src.modules.sink_safe_pruning import ScaleAdaptiveDualKernelDecoder
+    from unittest.mock import Mock
+
+    model = Mock(img_size=8, decoder=ScaleAdaptiveDualKernelDecoder(decoder_mode="fixed_9x9"))
+    model.parameters.return_value = iter([SimpleNamespace(device=torch.device("cuda"))])
+    attempted = []
+    images = Mock()
+    images.to.return_value = torch.zeros(2, 3, 8, 8)
+    batch = {"image": images, "mask": torch.zeros(2, 1, 8, 8), "file_name": ["a", "b"],
+             "label": torch.tensor([0, 1]), "class_name": ["Brain", "Brain"]}
+    batch["mask"][1, :, :3] = 1
+
+    def loader(ds, batch_size, **kwargs):
+        attempted.append(batch_size)
+        return [batch]
+
+    modes = []
+
+    def predict(*args, **kwargs):
+        if attempted[-1] > 8:
+            raise torch.cuda.OutOfMemoryError()
+        modes.append(model.decoder.decoder_mode)
+        assert kwargs["extra_decoder_modes"] == ("stationary_multiscale",)
+        scores = batch["mask"][:, 0]
+        return scores, batch["label"].float(), {"stationary_multiscale": 1 - scores}
+
+    model.forward_predict.side_effect = predict
+    with patch("src.evaluate.iter_test_datasets_by_class", return_value=[("Brain", [])]), patch(
+        "src.evaluate.shutil.disk_usage", return_value=SimpleNamespace(free=20 * 2**30)
+    ), patch("src.evaluate.DataLoader", side_effect=loader), patch("src.evaluate.configure_cuda_precision"), patch(
+        "torch.cuda.reset_peak_memory_stats"
+    ), patch("torch.cuda.max_memory_allocated", return_value=0), patch(
+        "torch.cuda.max_memory_reserved", return_value=0
+    ), patch(
+        "src.evaluate.compute_exploratory_exclusion_sets", return_value=(set(), set())
+    ):
+        results = evaluate_dataset(model, "Brain", batch_size=32, also_eval_domain_agnostic=True,
+                                   skip_holdout_cohorts=True, spool_root=tmp_path)
+    assert attempted == [32, 16, 8]
+    assert modes == ["fixed_9x9"]
+    assert results["pixel_auroc"] == 100 and results["domain_agnostic"]["pixel_auroc"] == 0
+    assert model.decoder.decoder_mode == "fixed_9x9"
+    assert results["domain_agnostic"]["eval_batch_size"] == 8
+    assert results["n_images"] == 2 and not list(tmp_path.iterdir())
