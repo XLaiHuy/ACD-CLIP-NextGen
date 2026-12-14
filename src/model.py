@@ -201,6 +201,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         seg_gamma_w0_maxs: tuple[float, ...] | list[float] | None = None,
         det_gamma_w0_maxs: tuple[float, ...] | list[float] | None = None,
         post_ln_head_mode: bool = False,
+        adaptive_anchor_release: bool = False,
         seg_stage2_post_ln: bool = True,
         nl_gate_max: float = 0.45,
         nl_gate_init: float = -1.1,
@@ -418,7 +419,16 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         self.peer_sim_temp = float(peer_sim_temp)
         self.peer_mode = str(peer_mode)
         self._peer_excl_mask_cache: dict[tuple[int, int, int, str], torch.Tensor] = {}
-        if arch_version is not None:
+        self.adaptive_anchor_release = bool(adaptive_anchor_release)
+        if self.adaptive_anchor_release:
+            if self.n_groups != 2 or not post_ln_head_mode or self.use_peer_centering:
+                raise ValueError("B1 requires two Post-LN stages and post-hoc peer only")
+            if arch_version not in (None, "v13-N2-AAR-CLIP"):
+                raise ValueError("Anchor release conflicts with arch_version")
+            self.arch_version = "v13-N2-AAR-CLIP"
+        elif arch_version == "v13-N2-AAR-CLIP":
+            raise ValueError("Missing adaptive_anchor_release for B1")
+        elif arch_version is not None:
             self.arch_version = str(arch_version)
         elif self.n_groups == 2 and self.use_peer_centering and self.peer_mode == "q25_norm_gate":
             self.arch_version = "v12-N2-PeerCLIP"
@@ -632,6 +642,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             nl_negative_slope=self.head_nl_negative_slope,
             stage_ln_clip_last_only=self.stage_ln_clip_last_only,
             post_ln_mode=self.post_ln_head_mode,
+            adaptive_anchor_release=self.adaptive_anchor_release,
             nl_gate_max=self.nl_gate_max,
             nl_gate_init=self.nl_gate_init,
             seg_stage2_post_ln=self.seg_stage2_post_ln,
@@ -832,6 +843,8 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
     def get_architecture_config(self) -> dict:
         return {
             "arch_version": self.arch_version,
+            **({"adaptive_anchor_release": True, "aar_gamma_min": 0.25, "aar_gamma_init": 0.875}
+               if self.adaptive_anchor_release else {}),
             "n_groups": self.n_groups,
             "pruning_layers": list(self.pruning_layers),
             "keep_ratios_eval": list(self.keep_ratios),

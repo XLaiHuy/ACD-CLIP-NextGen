@@ -330,6 +330,7 @@ def build_optimizer(
         "_layer_norms.",
         ".stage_ln.",
         ".gamma_w0",
+        ".release_logit",
         ".direction_logits",
         ".lora_B",
         ".lora_B_lin",
@@ -817,6 +818,7 @@ def train_one_step(
                 or n == "seg_prior_bias"
                 or ".gamma_w0" in n
                 or ".nl_raw_gate" in n
+                or ".release_logit" in n
             )
             and p.grad is not None
         ]
@@ -826,6 +828,7 @@ def train_one_step(
             and n != "seg_prior_bias"
             and ".gamma_w0" not in n
             and ".nl_raw_gate" not in n
+            and ".release_logit" not in n
             and p.grad is not None
         ]
         for bucket in (visual_clip, text_clip, routing_gate_clip, calib_clip, det_calib_clip, proto_clip):
@@ -1080,6 +1083,9 @@ def validate_resume_contract(
             )
     for extra_field, cast_fn in (
         ("arch_version", str),
+        ("adaptive_anchor_release", bool),
+        ("aar_gamma_min", float),
+        ("aar_gamma_init", float),
         ("bg_cluster_mode", str),
         ("mask_sinks_in_sparse_attn", bool),
         ("shuffle_protocops_delta", bool),
@@ -1294,6 +1300,7 @@ def main() -> int:
     parser.add_argument("--seg_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--det_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--post_ln_head_mode", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--adaptive_anchor_release", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--seg_stage2_post_ln", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--nl_gate_max", type=float, default=0.45)
     parser.add_argument("--nl_gate_init", type=float, default=-1.1)
@@ -1493,6 +1500,7 @@ def main() -> int:
         seg_gamma_w0_maxs=seg_gamma_w0_maxs,
         det_gamma_w0_maxs=det_gamma_w0_maxs,
         post_ln_head_mode=bool(args.post_ln_head_mode),
+        adaptive_anchor_release=args.adaptive_anchor_release,
         seg_stage2_post_ln=bool(args.seg_stage2_post_ln),
         nl_gate_max=float(args.nl_gate_max),
         nl_gate_init=float(args.nl_gate_init),

@@ -563,10 +563,16 @@ def load_model_from_checkpoint(
     image_levels = [int(x) for x in img_lvls_raw] if img_lvls_raw is not None else None
     txt_lvls_raw = payload.get("text_levels", None)
     text_levels = [int(x) for x in txt_lvls_raw] if txt_lvls_raw is not None else None
+    if payload.get("adaptive_anchor_release") and (
+        payload.get("aar_gamma_min") != 0.25 or payload.get("aar_gamma_init") != 0.875
+        or payload.get("arch_version") != "v13-N2-AAR-CLIP"
+    ):
+        raise ValueError("Invalid B1 anchor release metadata")
     model = SparseSubProtoCoPSACDCLIP(
         clip_model,
         tokenizer_fn=tokenize,
         arch_version=payload.get("arch_version"),
+        adaptive_anchor_release=bool(payload.get("adaptive_anchor_release", False)),
         n_groups=int(payload.get("n_groups", 3)),
         use_vv_seg=bool(payload.get("use_vv_seg", False)),
         vv_mode=str(payload.get("vv_mode", "dual19")),

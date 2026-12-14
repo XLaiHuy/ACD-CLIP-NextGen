@@ -568,7 +568,7 @@ def classify_anchor_origin_policy(name: str) -> str:
     fam = zero_origin_parameter_family(name)
     if fam in ("internal_text", "vpr_gates", "scale_decoder_gate", "seg_logit_calib", "det_logit_calib", "lora_a_visual", "direction_logits"):
         return "unanchored"
-    if name == "attn_gateway.dcs_raw_gamma" or name.endswith(".nl_raw_gate"):
+    if name == "attn_gateway.dcs_raw_gamma" or name.endswith((".nl_raw_gate", ".release_logit")):
         return "unanchored"
     if fam == "remaining_adapter_params":
         return "generic_init"
@@ -687,7 +687,7 @@ class ZeroOriginFamilySafeAnchor:
             self.families[fam].append((name, param))
             is_random_lora_in = (not anchor_lora_a) and name.endswith((".lora_A", ".lora_A_lin", ".lora_A_nl"))
             is_soft_prompt = name.startswith("internal_text.soft_prompt.")
-            is_bounded_gate = name.endswith(".nl_raw_gate") or name == "attn_gateway.dcs_raw_gamma"
+            is_bounded_gate = name.endswith((".nl_raw_gate", ".release_logit")) or name == "attn_gateway.dcs_raw_gamma"
             is_zero_origin_head = bool(keep_lora_b_zero_origin) and (classify_anchor_origin_policy(name) == "zero")
             if (
                 anchor_all_visual

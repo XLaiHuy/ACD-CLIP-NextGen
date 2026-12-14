@@ -36,6 +36,7 @@ class CLIPAnchoredLowRankHead(nn.Module):
         smooth_gamma_w0: bool = False,
         nl_act: str = "leaky_relu",
         nl_dropout: float = 0.0,
+        adaptive_anchor_release: bool = False,
     ):
         super().__init__()
         self.c_in, self.c_out = int(clip_visual_proj.shape[0]), int(clip_visual_proj.shape[1])
@@ -53,6 +54,10 @@ class CLIPAnchoredLowRankHead(nn.Module):
         self.nl_dropout = float(nl_dropout)
         self.init_stage_ln_from_clip = bool(init_stage_ln_from_clip)
         self.post_ln_mode = bool(post_ln_mode)
+        if adaptive_anchor_release and not self.post_ln_mode:
+            raise ValueError("Anchor release requires Post-LN")
+        # sigmoid(log(5)) = 5/6, so gamma starts at 0.875.
+        self.release_logit = nn.Parameter(torch.tensor(math.log(5.), dtype=torch.float32)) if adaptive_anchor_release else None
         self.nl_gate_max = float(nl_gate_max)
         self.gamma_w0_min = float(gamma_w0_min)
         self.gamma_w0_max = None if gamma_w0_max is None else float(gamma_w0_max)
@@ -176,6 +181,14 @@ class CLIPAnchoredLowRankHead(nn.Module):
             self.fold_weights()
         return self
 
+    def release_gamma(self) -> torch.Tensor:
+        if self.release_logit is None:
+            raise RuntimeError("Anchor release is disabled")
+        gamma = 0.25 + 0.75 * self.release_logit.float().sigmoid()
+        # Preserve the open interval even when FP32 sigmoid saturates.
+        eps = torch.finfo(gamma.dtype).eps
+        return gamma.clamp(0.25 + eps, 1.0 - eps)
+
     def effective_nl_eta(self) -> float | None:
         if not self.post_ln_mode or self.nl_raw_gate is None:
             return None
@@ -232,6 +245,8 @@ class CLIPAnchoredLowRankHead(nn.Module):
                     r_rms_sq = r_tot.square().mean(dim=-1, keepdim=True)
                     r_bounded = r_tot / torch.sqrt(1.0 + r_rms_sq)
                     eta = self.nl_gate_max * torch.sigmoid(self.nl_raw_gate.float().to(device=x.device))
+                    if self.release_logit is not None:
+                        u_base = self.release_gamma() * u_base
                     out = u_base + eta * r_bounded
                 else:
                     out = u_base + r_tot
@@ -355,6 +370,7 @@ class DualCLIPAnchoredTaskHeads(nn.Module):
         nl_gate_max: float = 0.60,
         nl_gate_init: float = -1.1,
         seg_stage2_post_ln: bool = False,
+        adaptive_anchor_release: bool = False,
         seg_gamma_w0_mins: tuple[float, ...] | None = None,
         det_gamma_w0_mins: tuple[float, ...] | None = None,
         seg_gamma_w0_maxs: tuple[float, ...] | None = None,
@@ -421,6 +437,7 @@ class DualCLIPAnchoredTaskHeads(nn.Module):
                 nl_negative_slope=nl_negative_slope,
                 init_stage_ln_from_clip=(not stage_ln_clip_last_only) or (g_idx == int(n_groups) - 1),
                 post_ln_mode=bool(post_ln_mode or (seg_stage2_post_ln and g_idx == int(n_groups) - 1)),
+                adaptive_anchor_release=adaptive_anchor_release,
                 nl_gate_max=nl_gate_max,
                 nl_gate_init=nl_gate_init,
                 gamma_w0_min=seg_w0_mins[g_idx],

@@ -75,6 +75,7 @@ def _build_v10_model(clip_model, tokenize, arm_cfg: dict) -> SparseSubProtoCoPSA
         smooth_head_gamma_w0=arm_cfg["smooth_head_gamma_w0"],
         stage_ln_clip_last_only=arm_cfg["stage_ln_clip_last_only"],
         post_ln_head_mode=arm_cfg["post_ln_head_mode"],
+        adaptive_anchor_release=arm_cfg.get("adaptive_anchor_release", False),
         seg_stage2_post_ln=arm_cfg["seg_stage2_post_ln"],
         seg_gamma_w0_inits=arm_cfg["seg_gamma_w0_inits"],
         det_gamma_w0_inits=arm_cfg["det_gamma_w0_inits"],
