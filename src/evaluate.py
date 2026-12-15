@@ -567,6 +567,7 @@ def load_model_from_checkpoint(
         clip_model,
         tokenizer_fn=tokenize,
         arch_version=payload.get("arch_version"),
+        ssdf=bool(payload.get("ssdf", False)),
         n_groups=int(payload.get("n_groups", 3)),
         use_vv_seg=bool(payload.get("use_vv_seg", False)),
         vv_mode=str(payload.get("vv_mode", "dual19")),

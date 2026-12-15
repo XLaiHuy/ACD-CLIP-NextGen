@@ -163,6 +163,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         "internal_text",
         "text_aligner",
         "attn_gateway",
+        "ssdf_gates",
         "lite_protocops",
         "decoder",
         "vpr_gates",
@@ -201,6 +202,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         seg_gamma_w0_maxs: tuple[float, ...] | list[float] | None = None,
         det_gamma_w0_maxs: tuple[float, ...] | list[float] | None = None,
         post_ln_head_mode: bool = False,
+        ssdf: bool = False,
         seg_stage2_post_ln: bool = True,
         nl_gate_max: float = 0.45,
         nl_gate_init: float = -1.1,
@@ -418,7 +420,16 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         self.peer_sim_temp = float(peer_sim_temp)
         self.peer_mode = str(peer_mode)
         self._peer_excl_mask_cache: dict[tuple[int, int, int, str], torch.Tensor] = {}
-        if arch_version is not None:
+        self.ssdf = bool(ssdf)
+        if self.ssdf:
+            if self.n_groups != 2 or not post_ln_head_mode or self.use_peer_centering:
+                raise ValueError("SSDF requires two Post-LN stages and post-hoc peer only")
+            if arch_version not in (None, "v14-N2-SSDF-CLIP"):
+                raise ValueError("SSDF architecture mismatch")
+            self.arch_version = "v14-N2-SSDF-CLIP"
+        elif arch_version == "v14-N2-SSDF-CLIP":
+            raise ValueError("Missing SSDF checkpoint flag")
+        elif arch_version is not None:
             self.arch_version = str(arch_version)
         elif self.n_groups == 2 and self.use_peer_centering and self.peer_mode == "q25_norm_gate":
             self.arch_version = "v12-N2-PeerCLIP"
@@ -751,6 +762,12 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             train_blur_fine_only=self.train_blur_fine_only,
         )
         self.vpr_gates = VPRDomainGates(n_groups=self.n_groups, use_vlad=self.use_vlad)
+        if self.ssdf:
+            if self.image_levels != [12, 24] or self.text_levels != [6, 12] or self.keep_ratios != (1., 1.):
+                raise ValueError("SSDF requires dense blocks 12/24 and text levels 6/12")
+            self.ssdf_gates = nn.ModuleList(
+                nn.Sequential(nn.Linear(768, 256), nn.GELU(), nn.Linear(256, 4)) for _ in range(2)
+            )
 
     def adapter_parameter_names(self) -> list[str]:
         """Exact sorted allowlist of active trainable adapter Parameter names (0 dead/unused params)."""
@@ -832,6 +849,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
     def get_architecture_config(self) -> dict:
         return {
             "arch_version": self.arch_version,
+            **({"ssdf": True} if self.ssdf else {}),
             "n_groups": self.n_groups,
             "pruning_layers": list(self.pruning_layers),
             "keep_ratios_eval": list(self.keep_ratios),
@@ -1001,6 +1019,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             "internal_text": int_text_count,
             "stage_text_align": text_align_count,
             "compact_qk_and_dcs": _count(self.attn_gateway),
+            **({"ssdf_gates": _count(self.ssdf_gates)} if self.ssdf else {}),
             "lite_protocops": _count(self.lite_protocops) if self.use_protocops else 0,
             "scale_decoder_gate": dec_count,
             "vpr_gates": _count(self.vpr_gates),
@@ -1940,7 +1959,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         self,
         s_idx: int,
         seg_tok: torch.Tensor,
-        fused_text: torch.Tensor,
+        fused_text: torch.Tensor | None,
         t0_bar: torch.Tensor | None = None,
         *,
         group_text: torch.Tensor | None = None,
@@ -1950,6 +1969,23 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         sink_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Compute [B, N, 2] patch-text logits via Unit-Axis, Gram-Schmidt Ortho-Diff, or legacy dot-product."""
+        if self.ssdf:
+            if group_text is None:
+                raise ValueError("SSDF needs both text levels")
+            with torch.amp.autocast(device_type=seg_tok.device.type, enabled=False):
+                features = seg_tok.float()
+                # Each state has its own simplex over the two text levels.
+                weights = self.ssdf_gates[s_idx](features.mean(1)).reshape(-1, 2, 2).softmax(1)
+                text = (group_text.float() * weights.unsqueeze(2)).sum(1)
+                logits = (10.0 * features) @ text
+                if self.use_peer_centering and u_frozen is not None:
+                    margin = logits[..., 1] - logits[..., 0]
+                    centered = self._apply_nonlocal_peer_centering(
+                        margin, u_frozen, sink_mask, calib_scale=1., calib_bias=0.
+                    )
+                    logits = torch.stack((logits[..., 0], logits[..., 0] + centered), dim=-1)
+                return logits
+        assert fused_text is not None
         if self.unit_axis_seg_head and self.seg_logit_calib is not None:
             with torch.amp.autocast(device_type=seg_tok.device.type, enabled=False):
                 if (
@@ -2108,15 +2144,11 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             seg_tok = vis["seg_tokens"][s_idx]  # [B, 1369, 768]
             stage_sink = vis["stage_sink_masks"][s_idx]
             stage_non_sink = ~stage_sink
-            fused_text, dfg_st = self.attn_gateway.forward_stage(
-                s_idx,
-                seg_tok,
-                group_text_b,
-                non_sink_mask=stage_non_sink,
-                spatial_weights=spatial_pool_w,
-            )  # [B, 768, 2]
+            fused_text, dfg_st = (None, {}) if self.ssdf else self.attn_gateway.forward_stage(
+                s_idx, seg_tok, group_text_b, non_sink_mask=stage_non_sink, spatial_weights=spatial_pool_w,
+            )
             t0_bar_s: torch.Tensor | None = None
-            if self.ortho_seg_diff and t0_frozen_b is not None:
+            if not self.ssdf and self.ortho_seg_diff and t0_frozen_b is not None:
                 w_st = dfg_st["w_stage"].float()  # [B, G]
                 t0_bar_s = F.normalize(
                     torch.einsum("bg,bgd->bd", w_st, t0_frozen_b[..., 0] + t0_frozen_b[..., 1]),
@@ -2128,8 +2160,8 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
                 seg_tok,
                 fused_text,
                 t0_bar=t0_bar_s,
-                group_text=(group_text_b if self.norm_before_dfg_fusion else None),
-                w_stage=(dfg_st.get("w_stage_grad", dfg_st["w_stage"]) if self.norm_before_dfg_fusion else None),
+                group_text=(group_text_b if self.ssdf or self.norm_before_dfg_fusion else None),
+                w_stage=(dfg_st.get("w_stage_grad", dfg_st.get("w_stage")) if self.norm_before_dfg_fusion else None),
                 t0_frozen_b=(t0_frozen_b if self.norm_before_dfg_fusion else None),
                 u_frozen=vis.get("frozen_seg_tokens_24"),
                 sink_mask=stage_sink,

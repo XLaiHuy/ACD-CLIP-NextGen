@@ -1,0 +1,22 @@
+{
+  "C1_gate_fused": {
+    "pooledAP": 47.12508555190784,
+    "pooledAUROC": 98.32672354447863,
+    "macroAP": 44.437451057651394
+  },
+  "C1_gate_stage": {
+    "pooledAP": 47.1403638116471,
+    "pooledAUROC": 98.35369556468953,
+    "macroAP": 44.47704160497637
+  },
+  "C2_MLP_fused": {
+    "pooledAP": 52.6147138577843,
+    "pooledAUROC": 97.10227953408894,
+    "macroAP": 49.62180918529256
+  },
+  "C2_MLP_stage": {
+    "pooledAP": 52.66345623519455,
+    "pooledAUROC": 96.964990595507,
+    "macroAP": 49.74893432678173
+  }
+}

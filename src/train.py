@@ -445,12 +445,35 @@ def compute_det_class_balance_weights(meta: list[dict]) -> torch.Tensor | None:
     return torch.tensor([total / (2.0 * float(n_neg)), total / (2.0 * float(n_pos))], dtype=torch.float32)
 
 
+def ssdf_segmentation_loss(fused: torch.Tensor, stages: torch.Tensor) -> torch.Tensor:
+    block12, block24 = stages.unbind()
+    return 0.5 * fused + 0.25 * block12 + 0.25 * block24
+
+
+def log_nonfinite(reason, epoch, step, params, before, after, total_norm=None):
+    # Only scan for the culprit on failure, before zero_grad clears the evidence.
+    culprit = None
+    norm = total_norm
+    for name, param in params:
+        if param.grad is not None and not torch.isfinite(param.grad).all():
+            culprit = name
+            norm = param.grad.detach().float().norm().item()
+            break
+    print("[nonfinite]", json.dumps(dict(
+        epoch=epoch, step=step, reason=reason, parameter=culprit,
+        grad_norm=None if norm is None else str(float(norm)),
+        scale_before=before, scale_after=after,
+    )), flush=True)
+
+
 def train_one_step(
     model: SparseSubProtoCoPSACDCLIP,
     batch: dict,
     dataset_name: str,
     optimizer: torch.optim.Optimizer,
     *,
+    epoch: int | None = None,
+    step: int | None = None,
     anchor: ZeroOriginFamilySafeAnchor | None = None,
     anchor_lambda: float = 0.002,
     lambda_kg: float = 0.01,
@@ -586,7 +609,19 @@ def train_one_step(
             if float(lambda_bal_bce) > 0.0 and "seg_logits_37_mean" in out
             else torch.zeros((), device=device, dtype=torch.float32)
         )
-        if float(lambda_stage_seg) > 0.0 and "stage_seg_logits" in out:
+        if getattr(model, "ssdf", False):
+            stage_losses = torch.stack([
+                compute_segmentation_loss(
+                    model.decoder([logits, logits], img_size=model.img_size, test_mode=False, return_probs=True),
+                    masks, use_pos_only_dice=use_pos_only_dice, use_squared_dice=use_squared_dice,
+                    hybrid_squared_fg_dice=hybrid_squared_fg_dice,
+                )
+                for logits in out["stage_seg_logits"]
+            ])
+            loss_stage_seg = stage_losses.mean()
+            loss_seg = ssdf_segmentation_loss(loss_seg, stage_losses)
+            lambda_stage_seg = 0.0  # already included in the convex combination
+        elif float(lambda_stage_seg) > 0.0 and "stage_seg_logits" in out:
             if stage_seg_clean:
                 st_seg_losses = [
                     compute_segmentation_loss(
@@ -702,7 +737,10 @@ def train_one_step(
         )
         task_loss = task_loss + float(lambda_tta) * loss_tta
 
+    scaled = scaler is not None and scaler.is_enabled()
+    scale_before = scaler.get_scale() if scaled else None
     if not torch.isfinite(task_loss).all():
+        log_nonfinite("task_loss", epoch, step, (), scale_before, scale_before)
         optimizer.zero_grad(set_to_none=True)
         return {
             "skipped_nonfinite": True,
@@ -737,6 +775,8 @@ def train_one_step(
     if has_bad_grad:
         if scaler is not None and scaler.is_enabled():
             scaler.update()
+        log_nonfinite("unscale" if scaled else "backward", epoch, step, named_trainable,
+                      scale_before, scaler.get_scale() if scaled else None)
         optimizer.zero_grad(set_to_none=True)
         return {
             "skipped_nonfinite": True,
@@ -773,6 +813,8 @@ def train_one_step(
         if any(p.grad is not None and not torch.isfinite(p.grad).all() for _, p in named_trainable):
             if scaler is not None and scaler.is_enabled():
                 scaler.update(new_scale=scaler.get_scale() * scaler.get_backoff_factor())
+            log_nonfinite("post_anchor", epoch, step, named_trainable,
+                          scale_before, scaler.get_scale() if scaled else None)
             optimizer.zero_grad(set_to_none=True)
             return {
                 "skipped_nonfinite": True,
@@ -813,7 +855,7 @@ def train_one_step(
         routing_gate_clip = [
             p for n, p in named_trainable
             if (
-                n.startswith(("attn_gateway.", "vpr_gates.", "decoder."))
+                n.startswith(("attn_gateway.", "ssdf_gates.", "vpr_gates.", "decoder."))
                 or n == "seg_prior_bias"
                 or ".gamma_w0" in n
                 or ".nl_raw_gate" in n
@@ -822,7 +864,7 @@ def train_one_step(
         ]
         visual_clip = [
             p for n, p in named_trainable
-            if not n.startswith(("lite_protocops.", "internal_text.", "text_aligner.", "attn_gateway.", "vpr_gates.", "decoder.", "seg_logit_calib.", "det_logit_calib.", "det_tri_cls_calib."))
+            if not n.startswith(("lite_protocops.", "internal_text.", "text_aligner.", "attn_gateway.", "ssdf_gates.", "vpr_gates.", "decoder.", "seg_logit_calib.", "det_logit_calib.", "det_tri_cls_calib."))
             and n != "seg_prior_bias"
             and ".gamma_w0" not in n
             and ".nl_raw_gate" not in n
@@ -834,6 +876,8 @@ def train_one_step(
                 if not torch.isfinite(torch.as_tensor(total_norm)).all():
                     if scaler is not None and scaler.is_enabled():
                         scaler.update()
+                    log_nonfinite("clip_norm", epoch, step, named_trainable,
+                                  scale_before, scaler.get_scale() if scaled else None, total_norm)
                     optimizer.zero_grad(set_to_none=True)
                     return {
                         "skipped_nonfinite": True,
@@ -858,6 +902,9 @@ def train_one_step(
     if scaler is not None and scaler.is_enabled():
         scaler.step(optimizer)
         scaler.update()
+        if scaler.get_scale() < scale_before:
+            log_nonfinite("scaler_backoff", epoch, step, named_trainable, scale_before, scaler.get_scale())
+            return {"skipped_nonfinite": True}
     else:
         optimizer.step()
 
@@ -1080,6 +1127,7 @@ def validate_resume_contract(
             )
     for extra_field, cast_fn in (
         ("arch_version", str),
+        ("ssdf", bool),
         ("bg_cluster_mode", str),
         ("mask_sinks_in_sparse_attn", bool),
         ("shuffle_protocops_delta", bool),
@@ -1294,6 +1342,7 @@ def main() -> int:
     parser.add_argument("--seg_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--det_gamma_w0_maxs", type=str, default=None)
     parser.add_argument("--post_ln_head_mode", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--ssdf", action="store_true")
     parser.add_argument("--seg_stage2_post_ln", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--nl_gate_max", type=float, default=0.45)
     parser.add_argument("--nl_gate_init", type=float, default=-1.1)
@@ -1493,6 +1542,7 @@ def main() -> int:
         seg_gamma_w0_maxs=seg_gamma_w0_maxs,
         det_gamma_w0_maxs=det_gamma_w0_maxs,
         post_ln_head_mode=bool(args.post_ln_head_mode),
+        ssdf=args.ssdf,
         seg_stage2_post_ln=bool(args.seg_stage2_post_ln),
         nl_gate_max=float(args.nl_gate_max),
         nl_gate_init=float(args.nl_gate_init),
@@ -1596,7 +1646,8 @@ def main() -> int:
     scheduler = StepLR(optimizer, step_size=1, gamma=float(args.lr_gamma))
     amp_dtype = torch.bfloat16 if args.amp_dtype == "bf16" else torch.float16
     use_scaler = bool(args.amp and device.type == "cuda" and amp_dtype == torch.float16)
-    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler,
+                                  **({"init_scale": 8192., "growth_interval": 4000} if args.ssdf else {}))
 
     dl_gen = torch.Generator()
     dl_gen.manual_seed(int(args.seed))
@@ -1739,6 +1790,7 @@ def main() -> int:
                     args.dataset,
                     optimizer,
                     anchor=(anchor if use_anchor_now else None),
+                    epoch=epoch, step=step_idx,
                     anchor_lambda=args.anchor_lambda,
                     lambda_text_anchor=args.lambda_text_anchor,
                     use_tta_distill=tta_active,

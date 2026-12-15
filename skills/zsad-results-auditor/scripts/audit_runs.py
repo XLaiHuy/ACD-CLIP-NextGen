@@ -87,7 +87,7 @@ def audit_arm(arm_name: str, jsonl_path: Path) -> dict[str, Any]:
     if th_path.exists():
         th = json.loads(th_path.read_text(encoding="utf-8"))
         if isinstance(th, list):
-            skips_total = sum(int(e.get("nonfinite_skips", 0)) for e in th)
+            skips_total = sum(int(e.get("non_finite_skips", e.get("nonfinite_skips", 0))) for e in th)
 
     expected_ds = {"MVTec", *MED6_ORDER}
     present_acd = {ds for (m, ds, rule) in metrics_map if m == "domain_acd" and rule == "cls_only"}
