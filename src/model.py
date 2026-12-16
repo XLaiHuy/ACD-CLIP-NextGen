@@ -973,11 +973,10 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
 
     def trainable_parameters(self) -> list[nn.Parameter]:
         allow = set(self.adapter_parameter_names())
-        return [p for n, p in self.named_parameters() if n in allow and p.requires_grad]
+        return [p for n, p in self.named_parameters() if (n in allow or n.startswith("private.")) and p.requires_grad]
 
     def count_trainable_parameters(self) -> int:
-        allow = set(self.adapter_parameter_names())
-        return sum(p.numel() for n, p in self.named_parameters() if n in allow and p.requires_grad)
+        return sum(p.numel() for p in self.trainable_parameters())
 
     def parameter_breakdown(self) -> dict[str, int]:
         def _count(mod: nn.Module | None) -> int:
@@ -985,6 +984,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
 
         allow = set(self.adapter_parameter_names())
         allow_total = sum(p.numel() for n, p in self.named_parameters() if n in allow)
+        allow_total += _count(getattr(self, "private", None))
         dec_count = _count(self.decoder) if self.decoder_mode == "adaptive" else 0
         text_align_count = _count(self.text_aligner) if self.text_aligner is not None else 0
         int_text_count = _count(self.internal_text) if self.internal_text is not None else 0
@@ -1031,6 +1031,8 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         if self.internal_text is not None:
             self.internal_text.clear_eval_cache()
         for dw in self.dw_adapters:
+            if getattr(self, "b1_arch", None) == "arch2":
+                continue
             dw.reparameterize() if enabled else dw.clear_reparameterized()
         for h in list(self.task_heads.seg_proj) + list(self.task_heads.det_proj):
             h.fold_weights() if enabled else h.clear_folded()
@@ -2084,6 +2086,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
         group_text_b = main_text.permute(1, 0, 2, 3)  # [B, G, 768, 2]
 
         # M1c + M3: Dual-Simplex Query-Subspace DCS + Optional VLAD + Dustbin-Cleaned Positive Centered-GeM Det
+        private_logits = []
         stage_seg_logits = []
         stage_det_logits = []
         bsz = images.shape[0]
@@ -2142,6 +2145,12 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             stage_seg_logits.append(
                 seg_flat.permute(0, 2, 1).view(bsz, 2, self.grid_side, self.grid_side)
             )
+
+            if getattr(self, "b1_phase", None) == "private":
+                from src.b1 import residual
+                delta = residual(self.private[s_idx], seg_tok, fused_text)
+                private_logits.append(stage_seg_logits[-1].detach().float() +
+                                      delta.transpose(1, 2).reshape_as(stage_seg_logits[-1]))
 
             seg_for_det = (
                 seg_flat.detach()
@@ -2202,6 +2211,12 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             test_mode=test_mode,
             return_probs=not test_mode,
         )
+        if private_logits:
+            private_out = self.decoder(private_logits, img_size=self.img_size,
+                                       test_mode=test_mode, return_probs=not test_mode)
+            if test_mode:
+                from src.b1 import peak_preserve
+                seg_out = peak_preserve(seg_out, private_out)
         seg_logits_37_mean = torch.stack([s.float() for s in stage_seg_logits], dim=0).mean(dim=0)
         det_head_logits = torch.stack(stage_det_logits, dim=0).mean(dim=0)  # [B, 2]
         if self.det_tri_evidence and self.det_tri_cls_calib is not None and t0_frozen_b is not None:
@@ -2262,7 +2277,9 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
                 if extra_decoder_modes:
                     extra = {
                         mode: seg_out if mode == self.decoder.decoder_mode else
-                        self.decode_seg_logits_with_mode(stage_seg_logits, decoder_mode=mode)
+                        (peak_preserve(self.decode_seg_logits_with_mode(stage_seg_logits, decoder_mode=mode),
+                                       self.decode_seg_logits_with_mode(private_logits, decoder_mode=mode))
+                         if private_logits else self.decode_seg_logits_with_mode(stage_seg_logits, decoder_mode=mode))
                         for mode in extra_decoder_modes
                     }
                     return seg_out, det_probs[:, 1], extra
@@ -2367,6 +2384,7 @@ class SparseSubProtoCoPSACDCLIP(nn.Module):
             l_k = l_k + l_k_pc
 
         return {
+            **({"private_out": private_out} if private_logits else {}),
             "seg_out": seg_out,
             "seg_probs_37": seg_probs_37,
             "seg_logits_37_mean": seg_logits_37_mean,

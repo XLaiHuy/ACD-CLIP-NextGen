@@ -1,0 +1,21 @@
+method,dataset,level,auc,ap,paper,table,source,verification_status
+ACD-CLIP (N=2),CVC-ColonDB,pixel,85.0,35.9,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),CVC-ColonDB,pixel,85.1,32.6,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),CVC-ClinicDB,pixel,90.4,53.5,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),CVC-ClinicDB,pixel,89.2,54.0,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),Colon-Kvasir,pixel,88.5,60.7,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),Colon-Kvasir,pixel,88.8,60.2,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),BrainMRI,pixel,96.6,55.6,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),BrainMRI,pixel,95.3,53.0,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),Liver CT,pixel,97.3,8.8,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),Liver CT,pixel,97.2,7.5,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),Retina OCT,pixel,96.1,66.2,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),Retina OCT,pixel,93.7,50.9,"ACD-CLIP (Huang et al., 2024)",Table 2,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),BrainMRI,image,89.1,97.2,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),BrainMRI,image,86.8,96.9,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),Liver CT,image,60.2,54.2,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),Liver CT,image,65.8,55.3,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),Retina OCT,image,84.4,85.6,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=3),Retina OCT,image,81.1,80.9,"ACD-CLIP (Huang et al., 2024)",Table 3,ACD-CLIP official repo/paper,VERIFIED_PUBLISHED
+ACD-CLIP (N=2),MVTec,pixel,91.7,44.1,ACD-CLIP,,outputs/v12_n2_lightning_run1/comparison.md,ARCHIVED
+ACD-CLIP (N=3),MVTec,pixel,91.4,43.6,ACD-CLIP,,outputs/v12_n2_lightning_run1/comparison.md,ARCHIVED

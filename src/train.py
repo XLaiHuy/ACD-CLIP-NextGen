@@ -105,6 +105,23 @@ def _seed_dataloader_worker(_worker_id: int) -> None:
     random.seed(worker_seed)
 
 
+def _b1_collate(items):
+    # Full epochs drain the loader. The last returned batch per persistent
+    # worker therefore gives the exact augmentation state for the next epoch.
+    batch = torch.utils.data.default_collate(items)
+    from types import SimpleNamespace
+    batch["_worker_rng"] = SimpleNamespace(worker=torch.utils.data.get_worker_info().id,
+                                           state=(random.getstate(), np.random.get_state(), torch.get_rng_state()))
+    return batch
+
+
+def _b1_worker_init(worker_id, states):
+    py, np_state, cpu = states[worker_id]
+    random.setstate(py)
+    np.random.set_state(np_state)
+    torch.set_rng_state(cpu)
+
+
 def capture_rng_state(dl_gen: torch.Generator | None = None) -> dict:
     state = {
         "python": random.getstate(),
@@ -724,13 +741,24 @@ def train_one_step(
             "budget_report": {"rho": 0.0, "max_effective_ratio": 0.0, "families": {}},
         }
 
-    named_trainable = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    named_trainable = [(n, p) for n, p in model.named_parameters()
+                       if p.requires_grad and not n.startswith("private.")]
 
     if scaler is not None and scaler.is_enabled():
         scaler.scale(task_loss).backward()
         scaler.unscale_(optimizer)
     else:
         task_loss.backward()
+
+    if "private_out" in out:
+        model.private_optimizer.zero_grad(set_to_none=True)
+        private_loss = compute_segmentation_loss(
+            out["private_out"].float(), masks, use_pos_only_dice=use_pos_only_dice,
+            use_squared_dice=use_squared_dice, hybrid_squared_fg_dice=hybrid_squared_fg_dice)
+        private_loss.backward()
+        if not torch.isfinite(private_loss):
+            raise FloatingPointError("Nonfinite private loss")
+        torch.nn.utils.clip_grad_norm_(model.private.parameters(), 1., error_if_nonfinite=True)
 
     # Unconditional finite-gradient guard across ALL precision paths (FP32, BF16, FP16+GradScaler)
     has_bad_grad = any(p.grad is not None and not torch.isfinite(p.grad).all() for _, p in named_trainable)
@@ -861,6 +889,8 @@ def train_one_step(
     else:
         optimizer.step()
 
+    if "private_out" in out:
+        model.private_optimizer.step()
     if anchor is not None and max_family_radii is not None:
         anchor.project_family_ball(model, max_family_radii)
 
@@ -1424,6 +1454,7 @@ def main() -> int:
     parser.add_argument("--amp", action="store_true")
     parser.add_argument("--amp_dtype", type=str, default="bf16", choices=["bf16", "fp16"])
     parser.add_argument("--grad_checkpointing", action="store_true")
+    parser.add_argument("--b1", choices=("arch3", "arch1", "arch2"))
     parser.add_argument("--resume", type=Path, default=None)
     parser.add_argument("--allow_code_drift", action="store_true", help="Allow deliberate warm-start across code SHA changes")
     parser.add_argument("--max_steps_per_epoch", type=int, default=0, help="Optional smoke-test cap (0 = full epoch)")
@@ -1578,6 +1609,17 @@ def main() -> int:
         det_logit_scale=float(args.det_logit_scale),
     ).to(device)
 
+    private_opt = private_sched = None
+    if args.b1:
+        from src import b1
+        b1.install(model, args.b1)
+        if args.b1 == "arch2":
+            args.lr_gamma = .90
+        else:
+            private_opt = torch.optim.AdamW(model.private.parameters(), lr=1e-3, weight_decay=args.weight_decay)
+            private_sched = StepLR(private_opt, 1, gamma=.90)
+            model.private_optimizer = private_opt
+
     # Internal training recomputes adapted prototypes per batch and caches frozen ones on demand.
     if model.text_mode != "internal_lora_softprompt":
         model.precache_dataset_prototypes(args.dataset, device)
@@ -1618,6 +1660,10 @@ def main() -> int:
         generator=dl_gen,
     )
 
+    worker_states = {}
+    track_workers = args.b1 and args.num_workers > 0 and not args.max_steps_per_epoch
+    if track_workers:
+        loader.collate_fn = _b1_collate
     manifest_sha = _sha256_file(resolve_manifest_path(args.dataset))
     code_sha = _src_code_sha256()
     arch_cfg_cur = model.get_architecture_config()
@@ -1628,6 +1674,13 @@ def main() -> int:
     history = []
     if args.resume is not None:
         resume_payload = torch.load(args.resume, map_location="cpu", weights_only=False)
+        if args.b1:
+            b1.restore(model, resume_payload)
+            if private_opt:
+                private_opt.load_state_dict(resume_payload["private_optimizer"])
+                private_sched.load_state_dict(resume_payload["private_scheduler"])
+        elif "b1" in resume_payload:
+            raise ValueError("B-1 resume requires --b1")
         validate_resume_contract(
             resume_payload,
             dataset=args.dataset,
@@ -1670,8 +1723,23 @@ def main() -> int:
             loaded_hist = json.loads(hist_path.read_text(encoding="utf-8"))
             history = [r for r in loaded_hist if int(r.get("epoch", 0)) <= resume_ep]
 
+        if args.b1:
+            if track_workers:
+                from functools import partial
+                worker_states = resume_payload["worker_rng"]
+                if set(worker_states) != set(range(args.num_workers)):
+                    raise ValueError("Worker count changed on B-1 resume")
+                loader.worker_init_fn = partial(_b1_worker_init, states=worker_states)
+                # Fresh workers consume a base seed; keep this draw off the restored sampler.
+                loader.generator = torch.Generator().set_state(dl_gen.get_state())
+            history = resume_payload["history"]
+            if len(history) != resume_ep:
+                raise ValueError("Invalid resume history")
+
     args.save_path.mkdir(parents=True, exist_ok=True)
     for epoch in range(start_epoch, args.epochs + 1):
+        if args.b1:
+            model.b1_phase = b1.phase(args.b1, epoch)
         model.train()
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
@@ -1733,6 +1801,9 @@ def main() -> int:
         batch_iter = pbar if pbar is not None else loader
         try:
             for step_idx, batch in enumerate(batch_iter, start=1):
+                if track_workers:
+                    snapshot = batch.pop("_worker_rng")
+                    worker_states[snapshot.worker] = snapshot.state
                 stats = train_one_step(
                     model,
                     batch,
@@ -1818,6 +1889,8 @@ def main() -> int:
             )
 
         scheduler.step()
+        if private_sched and model.b1_phase == "private":
+            private_sched.step()
         # Synchronize optimizer LR base after StepLR: delay soft_prompt decay until E4 unfreezing
         for group in optimizer.param_groups:
             gname = group.get("name", "")
@@ -1879,6 +1952,9 @@ def main() -> int:
         if device.type == "cuda":
             row["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
             row["peak_reserved_bytes"] = torch.cuda.max_memory_reserved(device)
+        if args.b1:
+            row.update(b1_phase=model.b1_phase, private_epochs=0 if not private_opt else
+                       private_sched.last_epoch)
         history.append(row)
 
         arch_cfg = model.get_architecture_config()
@@ -1914,7 +1990,12 @@ def main() -> int:
             "manifest_sha256": manifest_sha,
             "state_dict": model.adapter_state_dict(),
         }
-        _atomic_torch_save(payload, ckpt_file)
+        if args.b1:
+            payload["b1"] = b1.spec(args.b1, epoch)
+            if private_opt:
+                payload["private_state"] = model.private.state_dict()
+        if not args.b1 or epoch in (12, 20):
+            _atomic_torch_save(payload, ckpt_file)
         resume_payload_out = {
             **payload,
             "anchor_origins": anchor.state_dict(),
@@ -1923,6 +2004,12 @@ def main() -> int:
             "scaler_state_dict": scaler.state_dict(),
             "rng_state": capture_rng_state(dl_gen),
         }
+        if args.b1:
+            resume_payload_out["history"] = history
+            resume_payload_out["worker_rng"] = worker_states
+            if private_opt:
+                resume_payload_out.update(private_optimizer=private_opt.state_dict(),
+                                          private_scheduler=private_sched.state_dict())
         _atomic_torch_save(resume_payload_out, args.save_path / "resume_latest.pth")
         _atomic_write_text(json.dumps(history, indent=2), args.save_path / "train_history.json")
         print(json.dumps(row))

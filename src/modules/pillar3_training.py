@@ -823,7 +823,8 @@ class ZeroOriginFamilySafeAnchor:
             raw_anchor_gradients = self.compute_raw_anchor_gradients(adapter_module)
 
         device = next(adapter_module.parameters()).device
-        total_params = max(sum(p.numel() for p in adapter_module.parameters() if p.requires_grad), 1)
+        total_params = max(sum(p.numel() for n, p in adapter_module.named_parameters()
+                               if p.requires_grad and not n.startswith("private.")), 1)
         task_sq_total = torch.zeros((), device=device, dtype=torch.float32)
         for name, param in adapter_module.named_parameters():
             if not param.requires_grad:

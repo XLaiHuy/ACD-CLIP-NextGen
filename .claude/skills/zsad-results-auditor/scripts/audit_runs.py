@@ -28,7 +28,7 @@ def load_published_registry(registry_path: Path) -> dict[tuple[str, str, str], t
     """Load (method, dataset, level) -> (auc, ap) from published_reference_registry.csv."""
     ref: dict[tuple[str, str, str], tuple[float, float]] = {}
     if not registry_path.exists():
-        return ref
+        raise FileNotFoundError(registry_path)
     with registry_path.open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             method = row.get("method", "")
@@ -37,6 +37,11 @@ def load_published_registry(registry_path: Path) -> dict[tuple[str, str, str], t
                     float(row["auc"]),
                     float(row["ap"]),
                 )
+    for n in (2, 3):
+        for level, datasets in (("pixel", ["MVTec", *MED6_ORDER]), ("image", MED3_ORDER)):
+            for ds in datasets:
+                if (f"ACD-CLIP (N={n})", DATASET_ALIASES[ds], level) not in ref:
+                    raise ValueError(f"Missing reference N={n} {ds} {level}")
     return ref
 
 
@@ -81,13 +86,16 @@ def audit_arm(arm_name: str, jsonl_path: Path) -> dict[str, Any]:
         if ds and rule and r.get("metrics"):
             metrics_map[(mode, ds, rule)] = r["metrics"]
 
-    # Check train_history.json if checkpoints exist
-    skips_total = None
     th_path = jsonl_path.parent / "checkpoints" / "train_history.json"
-    if th_path.exists():
-        th = json.loads(th_path.read_text(encoding="utf-8"))
-        if isinstance(th, list):
-            skips_total = sum(int(e.get("nonfinite_skips", 0)) for e in th)
+    th = json.loads(th_path.read_text(encoding="utf-8"))
+    if not isinstance(th, list) or not th:
+        raise ValueError(f"Missing training epochs: {th_path}")
+    skips_total = 0
+    for e in th:
+        counts = {e[k] for k in ("nonfinite_skips", "non_finite_skips") if k in e}
+        if len(counts) != 1 or any(type(c) is not int or c < 0 for c in counts):
+            raise ValueError(f"Missing or inconsistent skips: {th_path}")
+        skips_total += counts.pop()
 
     expected_ds = {"MVTec", *MED6_ORDER}
     present_acd = {ds for (m, ds, rule) in metrics_map if m == "domain_acd" and rule == "cls_only"}
@@ -100,7 +108,7 @@ def audit_arm(arm_name: str, jsonl_path: Path) -> dict[str, Any]:
         "exact_eval_protocol": strides == {1} and eval_modes == {"benchmark_exact"} and thresholds == {None},
         "complete_datasets_acd": expected_ds.issubset(present_acd),
         "complete_datasets_agnostic": expected_ds.issubset(present_agn),
-        "zero_nonfinite_skips": skips_total in (None, 0),
+        "zero_nonfinite_skips": skips_total == 0,
     }
 
     return {
@@ -149,7 +157,7 @@ def render_report(arms_data: list[dict[str, Any]], ref: dict[tuple[str, str, str
         lines.append("")
         arm_headers = " | ".join(f"{a['arm']}" for a in arms_data)
         arm_sep = " | ".join("---:" for _ in arms_data)
-        lines.append(f"| Dataset | ACD-CLIP N=2 | ACD-CLIP N=3 | {arm_headers} | Best Arm ΔAP vs N=2 |")
+        lines.append(f"| Dataset | Published N=2 | Published N=3 | {arm_headers} | Δ vs Published N=2 (best AP) |")
         lines.append(f"|---|---:|---:|{arm_sep}|---:|")
 
         all_ds = ["MVTec", *MED6_ORDER]
@@ -195,7 +203,7 @@ def render_report(arms_data: list[dict[str, Any]], ref: dict[tuple[str, str, str
     lines.append("")
     arm_headers = " | ".join(f"{a['arm']} (ACD)" for a in arms_data) + " | " + " | ".join(f"{a['arm']} (Agnostic)" for a in arms_data)
     arm_sep = " | ".join("---:" for _ in range(len(arms_data) * 2))
-    lines.append(f"| Dataset | ACD-CLIP N=2 | ACD-CLIP N=3 | {arm_headers} |")
+    lines.append(f"| Dataset | Published N=2 | Published N=3 | {arm_headers} |")
     lines.append(f"|---|---:|---:|{arm_sep}|")
     for ds in MED3_ORDER:
         alias = DATASET_ALIASES[ds]
@@ -219,7 +227,7 @@ def main() -> None:
     parser.add_argument(
         "--registry",
         type=Path,
-        default=Path(__file__).resolve().parents[4] / "code" / "audit" / "published_reference_registry.csv",
+        default=next(p for p in Path(__file__).resolve().parents if (p / "references/published_reference_registry.csv").is_file()) / "references" / "published_reference_registry.csv",
         help="Path to published_reference_registry.csv",
     )
     parser.add_argument("--out", type=Path, default=None, help="Optional path to save Markdown report")
@@ -237,6 +245,10 @@ def main() -> None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(report, encoding="utf-8")
         print(f"\nSaved audit report to: {args.out}")
+
+
+    if not arms_data or any(a["skips_total"] for a in arms_data):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

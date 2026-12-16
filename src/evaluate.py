@@ -705,6 +705,10 @@ def load_model_from_checkpoint(
         model.internal_text.set_hybrid_alpha(float(payload["hybrid_alpha_current"]))
     if "dfg_beta_current" in payload:
         model.attn_gateway.set_dfg_beta(float(payload["dfg_beta_current"]))
+    if "b1" in payload:
+        from src import b1
+        b1.install(model, payload["b1"]["arch"])
+        b1.restore(model, payload)
     model.eval()
     model.load_adapter_state_dict(payload["state_dict"], strict=True)
     return model, payload

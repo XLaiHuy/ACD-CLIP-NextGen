@@ -1,0 +1,332 @@
+[
+  {
+    "run_id": "b0_e20_MVTec_domain_acd_cls_only",
+    "target_dataset": "MVTec",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 90.30267060469818,
+      "pixel_ap": 42.19674516679574,
+      "image_auroc": 90.15121718569144,
+      "image_ap": 95.10896983881585
+    }
+  },
+  {
+    "run_id": "b0_e20_MVTec_domain_acd_hybrid",
+    "target_dataset": "MVTec",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 90.30267060469818,
+      "pixel_ap": 42.19674516679574,
+      "image_auroc": 89.33243120728089,
+      "image_ap": 94.818929366001
+    }
+  },
+  {
+    "run_id": "b0_e20_MVTec_domain_acd_industrial",
+    "target_dataset": "MVTec",
+    "score_rule": "industrial",
+    "metrics": {
+      "pixel_auroc": 90.30267060469818,
+      "pixel_ap": 42.19674516679574,
+      "image_auroc": 90.43725113064936,
+      "image_ap": 95.0855248136992
+    }
+  },
+  {
+    "run_id": "b0_e20_MVTec_domain_agnostic_cls_only",
+    "target_dataset": "MVTec",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 90.32310251248902,
+      "pixel_ap": 42.55118902239169,
+      "image_auroc": 90.15121718569144,
+      "image_ap": 95.10896983881585
+    }
+  },
+  {
+    "run_id": "b0_e20_MVTec_domain_agnostic_hybrid",
+    "target_dataset": "MVTec",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 90.32310251248902,
+      "pixel_ap": 42.55118902239169,
+      "image_auroc": 89.42844761670784,
+      "image_ap": 94.70219577359335
+    }
+  },
+  {
+    "run_id": "b0_e20_MVTec_domain_agnostic_industrial",
+    "target_dataset": "MVTec",
+    "score_rule": "industrial",
+    "metrics": {
+      "pixel_auroc": 90.32310251248902,
+      "pixel_ap": 42.55118902239169,
+      "image_auroc": 90.49972520893753,
+      "image_ap": 95.12601582660838
+    }
+  },
+  {
+    "run_id": "b0_e20_Brain_domain_acd_cls_only",
+    "target_dataset": "Brain",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 95.03402428658609,
+      "pixel_ap": 38.44968000584661,
+      "image_auroc": 71.84288617886179,
+      "image_ap": 89.91348575740305
+    }
+  },
+  {
+    "run_id": "b0_e20_Brain_domain_acd_hybrid",
+    "target_dataset": "Brain",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 95.03402428658609,
+      "pixel_ap": 38.44968000584661,
+      "image_auroc": 77.81382113821138,
+      "image_ap": 92.30083939118916
+    }
+  },
+  {
+    "run_id": "b0_e20_Brain_domain_agnostic_cls_only",
+    "target_dataset": "Brain",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 94.9459009439099,
+      "pixel_ap": 39.67056997318336,
+      "image_auroc": 71.84288617886179,
+      "image_ap": 89.91348575740305
+    }
+  },
+  {
+    "run_id": "b0_e20_Brain_domain_agnostic_hybrid",
+    "target_dataset": "Brain",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 94.9459009439099,
+      "pixel_ap": 39.67056997318336,
+      "image_auroc": 77.65503048780486,
+      "image_ap": 91.74851505384173
+    }
+  },
+  {
+    "run_id": "b0_e20_Liver_domain_acd_cls_only",
+    "target_dataset": "Liver",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 97.51023185916526,
+      "pixel_ap": 8.071192812963194,
+      "image_auroc": 63.25812143039033,
+      "image_ap": 57.24809550998381
+    }
+  },
+  {
+    "run_id": "b0_e20_Liver_domain_acd_hybrid",
+    "target_dataset": "Liver",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 97.51023185916526,
+      "pixel_ap": 8.071192812963194,
+      "image_auroc": 62.83622539925061,
+      "image_ap": 57.51191962781627
+    }
+  },
+  {
+    "run_id": "b0_e20_Liver_domain_agnostic_cls_only",
+    "target_dataset": "Liver",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 97.53178601139739,
+      "pixel_ap": 8.161070408960832,
+      "image_auroc": 63.25812143039033,
+      "image_ap": 57.24809550998381
+    }
+  },
+  {
+    "run_id": "b0_e20_Liver_domain_agnostic_hybrid",
+    "target_dataset": "Liver",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 97.53178601139739,
+      "pixel_ap": 8.161070408960832,
+      "image_auroc": 63.10124049619847,
+      "image_ap": 58.63689646918444
+    }
+  },
+  {
+    "run_id": "b0_e20_Retina_domain_acd_cls_only",
+    "target_dataset": "Retina",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 96.03700413572943,
+      "pixel_ap": 63.01997677795794,
+      "image_auroc": 77.6061076995036,
+      "image_ap": 77.89239716851057
+    }
+  },
+  {
+    "run_id": "b0_e20_Retina_domain_acd_hybrid",
+    "target_dataset": "Retina",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 96.03700413572943,
+      "pixel_ap": 63.01997677795794,
+      "image_auroc": 77.74416464233444,
+      "image_ap": 78.20769344792396
+    }
+  },
+  {
+    "run_id": "b0_e20_Retina_domain_agnostic_cls_only",
+    "target_dataset": "Retina",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 95.75457737864971,
+      "pixel_ap": 59.31710626836922,
+      "image_auroc": 77.6061076995036,
+      "image_ap": 77.89239716851057
+    }
+  },
+  {
+    "run_id": "b0_e20_Retina_domain_agnostic_hybrid",
+    "target_dataset": "Retina",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 95.75457737864971,
+      "pixel_ap": 59.31710626836922,
+      "image_auroc": 78.08427760258712,
+      "image_ap": 77.92607061861206
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_clinicDB_domain_acd_cls_only",
+    "target_dataset": "Colon_clinicDB",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 90.05166916727534,
+      "pixel_ap": 58.099691989237954,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_clinicDB_domain_acd_hybrid",
+    "target_dataset": "Colon_clinicDB",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 90.05166916727534,
+      "pixel_ap": 58.099691989237954,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_clinicDB_domain_agnostic_cls_only",
+    "target_dataset": "Colon_clinicDB",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 89.79419681591662,
+      "pixel_ap": 56.99481196930294,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_clinicDB_domain_agnostic_hybrid",
+    "target_dataset": "Colon_clinicDB",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 89.79419681591662,
+      "pixel_ap": 56.99481196930294,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_colonDB_domain_acd_cls_only",
+    "target_dataset": "Colon_colonDB",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 84.38314934459478,
+      "pixel_ap": 37.37325721450656,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_colonDB_domain_acd_hybrid",
+    "target_dataset": "Colon_colonDB",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 84.38314934459478,
+      "pixel_ap": 37.37325721450656,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_colonDB_domain_agnostic_cls_only",
+    "target_dataset": "Colon_colonDB",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 84.14014804282549,
+      "pixel_ap": 36.8202595348453,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_colonDB_domain_agnostic_hybrid",
+    "target_dataset": "Colon_colonDB",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 84.14014804282549,
+      "pixel_ap": 36.8202595348453,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_Kvasir_domain_acd_cls_only",
+    "target_dataset": "Colon_Kvasir",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 88.58163437284585,
+      "pixel_ap": 62.68680505766454,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_Kvasir_domain_acd_hybrid",
+    "target_dataset": "Colon_Kvasir",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 88.58163437284585,
+      "pixel_ap": 62.68680505766454,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_Kvasir_domain_agnostic_cls_only",
+    "target_dataset": "Colon_Kvasir",
+    "score_rule": "cls_only",
+    "metrics": {
+      "pixel_auroc": 87.8621259111563,
+      "pixel_ap": 61.33420652736502,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  },
+  {
+    "run_id": "b0_e20_Colon_Kvasir_domain_agnostic_hybrid",
+    "target_dataset": "Colon_Kvasir",
+    "score_rule": "hybrid",
+    "metrics": {
+      "pixel_auroc": 87.8621259111563,
+      "pixel_ap": 61.33420652736502,
+      "image_auroc": null,
+      "image_ap": null
+    }
+  }
+]
