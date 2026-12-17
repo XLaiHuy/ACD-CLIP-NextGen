@@ -1,0 +1,7 @@
+# Task 1 on ai1
+
+The scripts here are archival copies. Their runtime location is ~/ACD-CLIP-Workspace alongside nextgen_acd_clip. C2 ran against b122c7e61208f3239256c5b99e70b1242416d3f6 with the B-1 auditor fixes. The runner checks that exact source revision and requires the B-0.5 train_argv.json. Run only with --full in a fresh workspace with no C2 output directory. The original B-0.5 smoke flag cannot satisfy the C2 full-run argv check. Keep existing results intact.
+
+Use the first 11 lines of run_c2_v12_e20.sh for the environment. From that workspace, probe_b2_source.py generates caches and scores, --score reuses the cache, and b2_probe_report.py creates probe.md. b2_evidence.py --final compares completed runs and counts upstream modules using b2_upstream at 2685a6633d5466ff0255733d799ab9ce7b65a59a. It stubs only the unused inference blur import for parameter counting. No upstream forward pass or pivot implementation is included.
+
+The probe is a held-out VisA normal-image diagnostic with synthetic defects. No real VisA defects were outside the training manifest. C2_comparison.md is the matched table. comparison.md is C2 alone. The official reference is repeated for orientation across settings. Only core Domain ACD E20 is primary. C2 vs B-0.5 differs in source revision and is not a paired deterministic replay. C2 vs Arch-2 holds schedule fixed but changes the entire adapter including capacity. A single seed does not separate interactions.
