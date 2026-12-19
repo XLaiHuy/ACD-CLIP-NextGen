@@ -110,7 +110,7 @@ class ScenarioB(ACDCLIP):
             margins.append(scale.exp() * (d * axis).sum(-1) + bias)
         return torch.stack(margins).mean(0)
 
-    def visual(self, images, teacher):
+    def visual(self, images, teacher, *, cls_tokens=None):
         enc = self.image_encoder
         x = enc.conv1(images).flatten(2).transpose(1, 2)
         cls = enc.class_embedding.to(x.dtype).expand(len(x), 1, -1)
@@ -129,6 +129,8 @@ class ScenarioB(ACDCLIP):
                 if i == 0:
                     frozen = x.detach()
                 refs.append(frozen[1:].transpose(0, 1))
+            if cls_tokens is not None:
+                cls_tokens.append(x[0])
             t = x[1:]
             y = self.image_adapter["lora_adapters"][i](t)
             y = y * t.norm(dim=-1, keepdim=True) / y.norm(dim=-1, keepdim=True).clamp_min(1e-12)
