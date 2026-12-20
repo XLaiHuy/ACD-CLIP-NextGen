@@ -24,7 +24,7 @@ MED6_ORDER = ["Brain", "Liver", "Retina", "Colon_clinicDB", "Colon_colonDB", "Co
 MED3_ORDER = ["Brain", "Liver", "Retina"]
 
 
-def load_published_registry(registry_path: Path) -> dict[tuple[str, str, str], tuple[float, float]]:
+def load_published_registry(registry_path: Path, mvtec_registry: Path | None = None) -> dict[tuple[str, str, str], tuple[float, float]]:
     """Load (method, dataset, level) -> (auc, ap) from published_reference_registry.csv."""
     ref: dict[tuple[str, str, str], tuple[float, float]] = {}
     if not registry_path.exists():
@@ -37,6 +37,17 @@ def load_published_registry(registry_path: Path) -> dict[tuple[str, str, str], t
                     float(row["auc"]),
                     float(row["ap"]),
                 )
+    # The medical paper registry omits MVTec. Only append those two keys,
+    # and never replace an existing reference or mask a missing medical row.
+    if mvtec_registry is not None:
+        with mvtec_registry.open(encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                key = (row["method"], row["dataset"], row["level"])
+                if key[1:] != ("MVTec", "pixel") or key[0] not in ("ACD-CLIP (N=2)", "ACD-CLIP (N=3)"):
+                    continue
+                pair = (float(row["auc"]), float(row["ap"]))
+                if ref.setdefault(key, pair) != pair:
+                    raise ValueError(f"Conflicting MVTec reference for {key[0]}")
     for n in (2, 3):
         for level, datasets in (("pixel", ["MVTec", *MED6_ORDER]), ("image", MED3_ORDER)):
             for ds in datasets:
@@ -231,13 +242,14 @@ def main() -> None:
         help="Path to published_reference_registry.csv",
     )
     parser.add_argument("--out", type=Path, default=None, help="Optional path to save Markdown report")
+    parser.add_argument("--mvtec-registry", type=Path, help="Supplement MVTec only if absent")
     args = parser.parse_args()
 
     arms = discover_arms(args.run_dir)
     if not arms:
         raise SystemExit(f"No runs.jsonl found under {args.run_dir}")
 
-    ref = load_published_registry(args.registry)
+    ref = load_published_registry(args.registry, args.mvtec_registry)
     arms_data = [audit_arm(name, path) for name, path in arms]
     report = render_report(arms_data, ref)
     print(report)

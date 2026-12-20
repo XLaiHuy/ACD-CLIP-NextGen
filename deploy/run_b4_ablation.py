@@ -24,7 +24,7 @@ def read(path):
     return torch.load(path, map_location="cpu", weights_only=False)
 
 
-def fit(model, folder, smoke, stage, progress, protocol):
+def fit(model, folder, smoke, stage, progress, protocol, *, epoch_metrics=None):
     ck = folder/"checkpoints"
     ck.mkdir(exist_ok=True)
     resume = ck/"resume_latest.pth"
@@ -55,10 +55,10 @@ def fit(model, folder, smoke, stage, progress, protocol):
         train.restore_rng_state(state["rng"],gen)
         stage.update(len(history))
     atomic(ck/"train_history.json",history)
-    for epoch in range(len(history)+1,21):
+    for epoch in range(len(history)+1, protocol["epochs"]+1):
         model.train()
         torch.cuda.reset_peak_memory_stats()
-        stage.set_description(f"{model.arch} E{epoch}/20")
+        stage.set_description(f"{model.arch} E{epoch}/{protocol['epochs']}")
         # Give the anchored head more updates before each LR decay.
         size = (4 if model.arch == "S3" else 1) if smoke else len(loader)
         batch_bce = []
@@ -101,6 +101,8 @@ def fit(model, folder, smoke, stage, progress, protocol):
                      means=(sums/i).tolist())
         if smoke:
             entry["batch_bce"] = batch_bce
+        if epoch_metrics is not None:
+            epoch_metrics(model, entry)
         history.append(entry)
         state = dict(arch=model.arch,epoch=epoch,protocol=protocol,state_dict=weights(model),
                      seed=cfg.PRIMARY_SEED,source_dataset="VisA",arm_name=model.arch,keep_ratios_eval=(1.,1.))
@@ -116,7 +118,7 @@ def fit(model, folder, smoke, stage, progress, protocol):
     return history
 
 
-def assess(model,folder,smoke,stage,progress,history,protocol):
+def assess(model,folder,smoke,stage,progress,history,protocol, *, registry_args=()):
     targets = ["MVTec"] if smoke else list(r.COUNTS.keys())[1:]
     peaks = []
     for tag,epoch in TAGS.items():
@@ -165,7 +167,7 @@ def assess(model,folder,smoke,stage,progress,history,protocol):
     audit=folder/"audit_report.md"
     with (folder/"audit.log").open("w") as log:
         subprocess.run([sys.executable,REPO/"skills/zsad-results-auditor/scripts/audit_runs.py",
-                        "--run-dir",folder,"--out",audit],stdout=log,check=True)
+                        "--run-dir",folder,"--out",audit,*registry_args],stdout=log,check=True)
     if smoke:
         check(audit.read_text().count("6/6 |")==3 and
               audit.read_text().count("| 0 | 0 | PASS | PASS | FAIL | **WARN**")==3,

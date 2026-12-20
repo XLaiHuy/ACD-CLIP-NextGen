@@ -96,6 +96,10 @@ class ScenarioB(ACDCLIP):
         if epoch >= 2:
             grids = [g.detach() for g in grids]
             text = text.detach()
+        return self._calibrated_detection(grids, text)
+
+    def _calibrated_detection(self, grids, text):
+        """B-B projection and bounded direction, independent of gradient routing."""
         margins = []
         for i, grid in enumerate(grids):
             d = self.image_adapter["det_proj"][i](grid)
