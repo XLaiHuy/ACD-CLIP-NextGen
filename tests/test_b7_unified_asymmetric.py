@@ -18,7 +18,7 @@ def live(params):
     return any(p.grad is not None and torch.count_nonzero(p.grad) for p in params)
 
 
-@pytest.fixture(scope="module", params=["B7-A", "B7-B", "B7-C", "B7-D"])
+@pytest.fixture(scope="module", params=["B7-A", "B7-B", "B7-C", "B7-D", "B7-E", "B7-F"])
 def model(request):
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -68,7 +68,7 @@ def test_gradients(model, batch, epoch):
     assert live(a.parameters()) and live(b.parameters())
     assert not live(model.text_adapter.parameters()) and not live(model.clipmodel.parameters())
     model.zero_grad(set_to_none=True)
-    assert len(aux) == (2 if model.arch == "B7-D" else 0)
+    assert len(aux) == (2 if model.arch in ("B7-D", "B7-F") else 0)
     for p in (fused, *aux):
         assert p.shape == (6, 2, 518, 518) and p.dtype == fused.dtype
         torch.testing.assert_close(p.float().sum(1), torch.ones_like(p[:, 0]).float(), atol=.005, rtol=0)
@@ -101,7 +101,7 @@ def test_decoders(model):
                 up = [model.upsample(z, mode) for z in stages]
                 f0 = torch.stack(up).mean(0).softmax(1)[:, 1]
                 probs = [u.softmax(1)[:, 1] for u in up]
-            expected = (probs[0] * probs[1]).sqrt() if model.arch in ("B7-B", "B7-C") else f0
+            expected = (probs[0] * probs[1]).sqrt() if model.arch in ("B7-B", "B7-C", "B7-E") else f0
             torch.testing.assert_close(out, expected, atol=1e-6, rtol=0)
 
 
@@ -109,14 +109,19 @@ def test_decoders(model):
 def test_cross_stage_and_pooling(model):
     grids = [torch.randn(2, 1369, 1024, device="cuda") for _ in range(2)]
     txt = F.normalize(torch.randn(2, 2, 768, 2, device="cuda"), dim=2)
-    axis = txt[1, :, :, 1] - txt[0, :, :, 0]
+    same_stage = model.arch in ("B7-E", "B7-F")
     expected = []
     for i, g in enumerate(grids):
+        axis = (txt[i, :, :, 1] - txt[i, :, :, 0] if same_stage
+                else txt[1, :, :, 1] - txt[0, :, :, 0])
         d = model.image_adapter["det_layer_norms"][i](model.image_adapter["det_proj"][i](g))
         s = (F.normalize(d, dim=-1) * axis[:, None]).sum(-1)
         expected.append((s * (5 * s).softmax(-1)).sum(-1) if model.arch == "B7-C" else s.mean(-1))
     ref = torch.stack(expected).mean(0)
     torch.testing.assert_close(model.detection(grids, txt, 1), ref)
+    if same_stage:
+        torch.testing.assert_close(model.detection(grids, txt, 20), ref)
+        return
     txt[0, :, :, 1] *= -1
     txt[1, :, :, 0] *= -1
     torch.testing.assert_close(model.detection(grids, txt, 20), ref)

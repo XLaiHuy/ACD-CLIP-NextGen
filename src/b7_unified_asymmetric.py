@@ -1,4 +1,4 @@
-"""B7: one cross-stage semantic axis for segmentation and detection."""
+"""B7 cross-stage detection and matched same-stage controls."""
 import torch
 from torch.nn import functional as F
 
@@ -6,6 +6,7 @@ from src.b6_asymmetric_folded import HierarchicallyAsymmetricFolded
 from src.scenario_b import normal_loss, orthogonal
 
 COUNTS = {name: 2_051_076 for name in ("B7-A", "B7-B", "B7-C", "B7-D")}
+CONTROL_COUNTS = {"B7-E": 2_051_076, "B7-F": 2_051_076}
 NORMAL_WEIGHT = 0.10
 TAU = 5.0
 
@@ -19,13 +20,15 @@ def geometric_consensus(first, second):
 
 class UnifiedAsymmetricFolded(HierarchicallyAsymmetricFolded):
     def __init__(self, clip, tokenize, arch):
-        if arch not in COUNTS:
+        budgets = COUNTS | CONTROL_COUNTS
+        if arch not in budgets:
             raise ValueError(arch)
         super().__init__(clip, tokenize, "B6-B")
         self.arch = arch
         self.lambda_norm_sem = NORMAL_WEIGHT
-        self.use_geo = arch in ("B7-B", "B7-C")
-        if self.count_trainable_parameters() != COUNTS[arch]:
+        self.use_geo = arch in ("B7-B", "B7-C", "B7-E")
+        self.minimax = arch in ("B7-D", "B7-F")
+        if self.count_trainable_parameters() != budgets[arch]:
             raise ValueError(f"{arch} budget mismatch")
 
     def stage_logits(self, seg, text):
@@ -33,6 +36,9 @@ class UnifiedAsymmetricFolded(HierarchicallyAsymmetricFolded):
         return [((10 * v) @ bank).transpose(1, 2).reshape(len(v), 2, 37, 37) for v in seg]
 
     def detection(self, grids, text, epoch):
+        if self.arch in CONTROL_COUNTS:
+            # B6-B already detaches text and the late grid at every epoch.
+            return super().detection(grids, text, epoch)
         text = text.detach()
         axis = text[1, ..., 1].float() - text[0, ..., 0].float()
         margins = []
@@ -64,7 +70,7 @@ class UnifiedAsymmetricFolded(HierarchicallyAsymmetricFolded):
         else:
             fused = torch.stack(up).mean(0).softmax(1)
         result = (fused, self.detection(grids, text, epoch), norm)
-        if self.arch == "B7-D":
+        if self.minimax:
             return (*result, up[0].softmax(1), up[1].softmax(1))
         return result
 

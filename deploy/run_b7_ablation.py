@@ -4,6 +4,7 @@ import fcntl
 import gc
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 from unittest.mock import patch
@@ -14,7 +15,7 @@ import torch
 from deploy import run_b4_ablation as shared
 from deploy.run_b4_ablation import HOME, REPO, GIB, atomic, bar, cfg, check, data, notice, r, train
 from src.b3_asymmetric_folded import TAGS, load_adapter
-from src.b7_unified_asymmetric import COUNTS, NORMAL_WEIGHT, UnifiedAsymmetricFolded
+from src.b7_unified_asymmetric import COUNTS, CONTROL_COUNTS, NORMAL_WEIGHT, UnifiedAsymmetricFolded
 from src.clip_backbone import load_frozen_clip
 from src.scenario_b import UPSTREAM, restore, weights, update_ema
 from deploy.run_b5_ablation import brain_drift, epoch_metrics, readouts, mini_eval, protocol
@@ -162,7 +163,7 @@ def fit(model, folder, smoke, stage, progress, protocol, *, epoch_metrics=None):
                      means=(sums/i).tolist())
         if smoke:
             entry["batch_bce"] = batch_bce
-        if model.arch == "B7-D":
+        if model.minimax:
             check(seen == (6 if smoke else 2162) and components[4:].sum().item() == seen,
                   "Incomplete minimax accounting")
             entry.update(zip(("seg_fused", "seg_12", "seg_24", "seg_worst",
@@ -191,9 +192,11 @@ def main():
     mode.add_argument("--smoke", action="store_true")
     mode.add_argument("--full", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--controls", action="store_true", help="Run only B7-E then B7-F")
     args = parser.parse_args()
     smoke = args.smoke
-    root = HOME / "outputs_b7_s0"
+    budgets = CONTROL_COUNTS if args.controls else COUNTS
+    root = HOME / ("outputs_b7_ef_s0" if args.controls else "outputs_b7_s0")
     (root / "logs").mkdir(exist_ok=True, parents=True)
     lock = (root / "logs" / ".runner.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -209,6 +212,10 @@ def main():
     helper = Path(b6.__file__)
     spec["hashes"][str(helper)] = hashlib.sha256(helper.read_bytes()).hexdigest()
     spec["hashes"][str(Path(__file__))] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if args.controls:
+        check(cfg.NEXTGEN_ROOT == REPO == r.bench.NEXTGEN_ROOT, "Mixed worktrees")
+        spec.update(params=budgets, static_gate=list(budgets), axis="Ti,A - Ti,N",
+                    geometric=["B7-E"], softmax_tau={}, minimax_pixel={"B7-F": .5})
     if args.resume:
         check(not smoke and json.loads((root/"protocol.json").read_text()) == spec, "Resume drift")
     else:
@@ -217,9 +224,9 @@ def main():
               "Previous run detected, use --full --resume")
         atomic(root/"protocol.json", spec)
     notice("Output", root)
-    with bar(total=len(COUNTS), position=0) as outer:
-        for index, arch in enumerate(COUNTS, 1):
-            outer.set_description(f"Run {index}/4 {arch}")
+    with bar(total=len(budgets), position=0) as outer:
+        for index, arch in enumerate(budgets, 1):
+            outer.set_description(f"Run {index}/{len(budgets)} {arch}")
             folder = root / arch
             folder.mkdir(exist_ok=True)
             if args.resume and (folder / "complete.json").exists():
@@ -252,6 +259,11 @@ def main():
                     stage.update()
                     check(max(peak, history[0]["peak"]) < 10, "Smoke VRAM limit")
                 else:
+                    # Only training may overlap the original suite's full evaluation.
+                    if args.controls and os.environ.get("B7_PRIMARY_LOCK"):
+                        progress("waiting_for_primary_eval")
+                        with open(os.environ["B7_PRIMARY_LOCK"], "rb") as primary:
+                            fcntl.flock(primary, fcntl.LOCK_SH)
                     peak = shared.assess(model, folder, False, stage, progress, history, spec,
                                          registry_args=["--registry", REGISTRY, "--mvtec-registry", ARCHIVE])
                     check((folder/"audit_report.md").read_text().count("42/42 |") == 3, "Audit row count")
@@ -281,7 +293,7 @@ def main():
             gc.collect()
             torch.cuda.empty_cache()
             outer.update()
-    atomic(root/"progress.json", dict(job="finished", smoke=smoke, architectures=list(COUNTS)))
+    atomic(root/"progress.json", dict(job="finished", smoke=smoke, architectures=list(budgets)))
     notice("SMOKE PASS" if smoke else "FULL PASS", root)
 
 
